@@ -10,6 +10,7 @@ import 'profile_widgets.dart';
 import 'appointment_history_screen.dart';
 import 'support_screen.dart';
 import '../../widgets/planit_notice.dart';
+import '../../widgets/planit_page_frame.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({
@@ -117,27 +118,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       backgroundColor: const Color(0xFFF0F5F9),
       body: SafeArea(
         child: Center(
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 440),
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-            decoration: BoxDecoration(
-              color: profileSurface,
-              borderRadius: BorderRadius.circular(40),
-              border: Border.all(color: const Color(0xFFD5E6EF), width: 1.5),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1629ACF0),
-                  blurRadius: 32,
-                  spreadRadius: 3,
-                ),
-                BoxShadow(
-                  color: Color(0x08000000),
-                  blurRadius: 16,
-                  offset: Offset(0, 5),
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
+          child: PlanitPageFrame(
             child: FutureBuilder<UserProfile>(
               future: _profile,
               builder: (context, snapshot) {

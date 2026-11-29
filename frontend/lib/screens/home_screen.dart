@@ -23,6 +23,8 @@ import 'rooms/room_detail_screen.dart';
 import 'rooms/ai_result_screen.dart';
 import 'rooms/rooms_screen.dart';
 import '../widgets/planit_notice.dart';
+import '../widgets/planit_page_frame.dart';
+import '../widgets/planit_loading.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -50,6 +52,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final RoomsController _roomsController;
   bool _creatingRoom = false;
   bool _loadingRemote = false;
+  bool _initialDataLoading = false;
   late final CalendarController _calendarController;
   late final ProfileRepository _profileRepository;
   late final Timer _clock;
@@ -64,6 +67,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       rooms: widget.initialRooms,
       api: widget.api ?? (widget.accounts == null ? null : PlanitApi()),
     );
+    _initialDataLoading = _roomsController.online;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadRemote());
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
@@ -111,6 +115,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) _showMessage(l10n(context).couldNotLoadServerDataPleaseTry);
     } finally {
       _loadingRemote = false;
+      if (mounted && _initialDataLoading) {
+        setState(() => _initialDataLoading = false);
+      }
     }
   }
 
@@ -388,100 +395,85 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         backgroundColor: const Color(0xFFF0F5F9),
         body: SafeArea(
           child: Center(
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 440),
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [profileSurface, Color(0xFFF4FAFE)],
-                ),
-                borderRadius: BorderRadius.circular(40),
-                border: Border.all(color: const Color(0xFFB9E4F8), width: 2),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x2229ACF0),
-                    blurRadius: 32,
-                    spreadRadius: 3,
-                  ),
-                  BoxShadow(
-                    color: Color(0x08073365),
-                    blurRadius: 16,
-                    offset: Offset(0, 5),
-                  ),
-                ],
+            child: PlanitPageFrame(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [profileSurface, Color(0xFFF4FAFE)],
               ),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Flexible(child: HomeWordmark()),
-                        _HomeIconButton(
-                          tooltip: l10n(context).profile,
-                          icon: Icons.person_outline_rounded,
-                          onPressed: _openProfile,
-                          size: 52,
-                          iconSize: 28,
-                        ),
-                      ],
-                    ),
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          vertical: MediaQuery.sizeOf(context).height < 700
-                              ? 12
-                              : 20,
-                        ),
-                        child: HomeDashboard(
-                          controller: _calendarController,
-                          now: DateTime.now(),
-                          onOpenEntry: _openEntry,
-                          onOpenTask: _openTask,
-                          onCreatePlan: _showCreateRoomDialog,
-                          onChooseDday: _chooseDday,
-                        ),
-                      ),
-                    ),
-                    ListenableBuilder(
-                      listenable: _roomsController,
-                      builder: (context, _) => Row(
+              child: PlanitLoadingOverlay(
+                loading: _initialDataLoading,
+                message: l10n(context).loadingAccountDetails,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+                  child: Column(
+                    children: [
+                      Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
+                          const Flexible(child: HomeWordmark()),
                           _HomeIconButton(
-                            tooltip: l10n(context).calendar,
-                            icon: Icons.calendar_month_outlined,
-                            onPressed: _openCalendar,
-                          ),
-                          if (_rooms.isNotEmpty)
-                            FilledButton(
-                              key: const ValueKey('home-rooms'),
-                              onPressed: _openRooms,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: profileButton,
-                                foregroundColor: profileInk,
-                                minimumSize: const Size(0, 48),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 12,
-                                ),
-                              ),
-                              child: Text(l10n(context).myRooms),
-                            ),
-                          _HomeIconButton(
-                            tooltip: l10n(context).addARoom,
-                            icon: Icons.add_rounded,
-                            onPressed: _showAddMenu,
-                            iconSize: 36,
+                            tooltip: l10n(context).profile,
+                            icon: Icons.person_outline_rounded,
+                            onPressed: _openProfile,
+                            size: 52,
+                            iconSize: 28,
                           ),
                         ],
                       ),
-                    ),
-                  ],
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            vertical: MediaQuery.sizeOf(context).height < 700
+                                ? 12
+                                : 20,
+                          ),
+                          child: HomeDashboard(
+                            controller: _calendarController,
+                            now: DateTime.now(),
+                            onOpenEntry: _openEntry,
+                            onOpenTask: _openTask,
+                            onCreatePlan: _showCreateRoomDialog,
+                            onChooseDday: _chooseDday,
+                          ),
+                        ),
+                      ),
+                      ListenableBuilder(
+                        listenable: _roomsController,
+                        builder: (context, _) => Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _HomeIconButton(
+                              tooltip: l10n(context).calendar,
+                              icon: Icons.calendar_month_outlined,
+                              onPressed: _openCalendar,
+                            ),
+                            if (_rooms.isNotEmpty)
+                              FilledButton(
+                                key: const ValueKey('home-rooms'),
+                                onPressed: _openRooms,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: profileButton,
+                                  foregroundColor: profileInk,
+                                  minimumSize: const Size(0, 48),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
+                                  ),
+                                ),
+                                child: Text(l10n(context).myRooms),
+                              ),
+                            _HomeIconButton(
+                              tooltip: l10n(context).addARoom,
+                              icon: Icons.add_rounded,
+                              onPressed: _showAddMenu,
+                              iconSize: 36,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

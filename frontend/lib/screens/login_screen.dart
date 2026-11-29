@@ -8,6 +8,8 @@ import 'home_screen.dart';
 import 'profile/profile_widgets.dart';
 import 'signup_screen.dart';
 import '../widgets/planit_notice.dart';
+import '../widgets/planit_page_frame.dart';
+import '../widgets/planit_loading.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.accounts});
@@ -68,8 +70,13 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
     } catch (error) {
-      await accounts.signOut();
+      try {
+        await accounts.signOut();
+      } catch (_) {
+        // Keep the original login error visible even if session cleanup fails.
+      }
       if (!mounted) return;
+      setState(() => _loggingIn = false);
       showPlanitNotice(
         context,
         Text(
@@ -78,8 +85,6 @@ class _LoginScreenState extends State<LoginScreen> {
               : l10n(context).couldNotSignInCheckYourUsername,
         ),
       );
-    } finally {
-      if (mounted) setState(() => _loggingIn = false);
     }
   }
 
@@ -120,280 +125,270 @@ class _LoginScreenState extends State<LoginScreen> {
     ),
     child: Scaffold(
       backgroundColor: const Color(0xFFF0F5F9),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => showPlanitServerSettings(context),
-        icon: const Icon(Icons.settings_ethernet),
-        label: Text(l10n(context).teamServer),
+      floatingActionButton: Visibility(
+        visible: !_loggingIn,
+        child: FloatingActionButton.extended(
+          onPressed: () => showPlanitServerSettings(context),
+          icon: const Icon(Icons.settings_ethernet),
+          label: Text(l10n(context).teamServer),
+        ),
       ),
       body: SafeArea(
         child: Center(
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 440),
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [profileSurface, Color(0xFFF0F8FE)],
-              ),
-              borderRadius: BorderRadius.circular(40),
-              border: Border.all(color: const Color(0xFFB9E4F8), width: 1.5),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1829ACF0),
-                  blurRadius: 32,
-                  spreadRadius: 3,
-                ),
-                BoxShadow(
-                  color: Color(0x08073365),
-                  blurRadius: 16,
-                  offset: Offset(0, 5),
-                ),
-              ],
+          child: PlanitPageFrame(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [profileSurface, Color(0xFFF0F8FE)],
             ),
-            clipBehavior: Clip.antiAlias,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final compact = constraints.maxHeight < 600;
-                return SingleChildScrollView(
-                  key: const ValueKey('login-scroll'),
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: compact ? 20 : 36,
+            child: PlanitLoadingOverlay(
+              loading: _loggingIn,
+              message: l10n(context).loadingAccountDetails,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxHeight < 600;
+                  return SingleChildScrollView(
+                    key: const ValueKey('login-scroll'),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
                       ),
-                      child: AutofillGroup(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Center(
-                              child: Container(
-                                width: compact ? 60 : 104,
-                                height: compact ? 60 : 104,
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [Colors.white, Color(0xFFDFF3FF)],
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: compact ? 20 : 36,
+                        ),
+                        child: AutofillGroup(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Center(
+                                child: Container(
+                                  width: compact ? 60 : 104,
+                                  height: compact ? 60 : 104,
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [Colors.white, Color(0xFFDFF3FF)],
+                                    ),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: const Color(0xFFD3EBF9),
+                                    ),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x0E0077CC),
+                                        blurRadius: 20,
+                                        offset: Offset(0, 6),
+                                      ),
+                                    ],
                                   ),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: const Color(0xFFD3EBF9),
-                                  ),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x0E0077CC),
-                                      blurRadius: 20,
-                                      offset: Offset(0, 6),
+                                  alignment: Alignment.center,
+                                  child: PlanitMascot(size: compact ? 50 : 86),
+                                ),
+                              ),
+                              SizedBox(height: compact ? 10 : 16),
+                              Text.rich(
+                                const TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: 'Plan',
+                                      style: TextStyle(color: profileInk),
+                                    ),
+                                    TextSpan(
+                                      text: 'it',
+                                      style: TextStyle(color: profileBlue),
                                     ),
                                   ],
                                 ),
-                                alignment: Alignment.center,
-                                child: PlanitMascot(size: compact ? 50 : 86),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Fredoka',
+                                  fontSize: compact ? 36 : 46,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -1.5,
+                                  height: 1.1,
+                                ),
                               ),
-                            ),
-                            SizedBox(height: compact ? 10 : 16),
-                            Text.rich(
-                              const TextSpan(
-                                children: [
-                                  TextSpan(
-                                    text: 'Plan',
-                                    style: TextStyle(color: profileInk),
-                                  ),
-                                  TextSpan(
-                                    text: 'it',
-                                    style: TextStyle(color: profileBlue),
-                                  ),
-                                ],
+                              SizedBox(height: compact ? 10 : 14),
+                              Text(
+                                l10n(context).makePlanningTogetherEasyAndFun,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: profileInk,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -.5,
+                                  height: 1.4,
+                                ),
                               ),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: 'Fredoka',
-                                fontSize: compact ? 36 : 46,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: -1.5,
-                                height: 1.1,
+                              const SizedBox(height: 6),
+                              Text(
+                                l10n(context).planABetterDayTogether,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Color(0xFF6C879A),
+                                  fontSize: 12,
+                                  height: 1.5,
+                                ),
                               ),
-                            ),
-                            SizedBox(height: compact ? 10 : 14),
-                            Text(
-                              l10n(context).makePlanningTogetherEasyAndFun,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: profileInk,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: -.5,
-                                height: 1.4,
+                              SizedBox(height: compact ? 20 : 32),
+                              Text(
+                                l10n(context).username,
+                                style: TextStyle(
+                                  color: profileInk,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              l10n(context).planABetterDayTogether,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Color(0xFF6C879A),
-                                fontSize: 12,
-                                height: 1.5,
+                              const SizedBox(height: 8),
+                              TextField(
+                                key: const ValueKey('login-id'),
+                                controller: idController,
+                                keyboardType: TextInputType.text,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.username],
+                                autocorrect: false,
+                                style: const TextStyle(
+                                  color: profileInk,
+                                  fontSize: 14,
+                                ),
+                                decoration: _decoration(
+                                  l10n(context).enterYourUsername,
+                                  Icons.person_outline_rounded,
+                                ),
                               ),
-                            ),
-                            SizedBox(height: compact ? 20 : 32),
-                            Text(
-                              l10n(context).username,
-                              style: TextStyle(
-                                color: profileInk,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                              const SizedBox(height: 16),
+                              Text(
+                                l10n(context).password,
+                                style: TextStyle(
+                                  color: profileInk,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              key: const ValueKey('login-id'),
-                              controller: idController,
-                              keyboardType: TextInputType.text,
-                              textInputAction: TextInputAction.next,
-                              autofillHints: const [AutofillHints.username],
-                              autocorrect: false,
-                              style: const TextStyle(
-                                color: profileInk,
-                                fontSize: 14,
-                              ),
-                              decoration: _decoration(
-                                l10n(context).enterYourUsername,
-                                Icons.person_outline_rounded,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              l10n(context).password,
-                              style: TextStyle(
-                                color: profileInk,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              key: const ValueKey('login-password'),
-                              controller: passwordController,
-                              obscureText: !isPasswordVisible,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              textInputAction: TextInputAction.done,
-                              autofillHints: const [AutofillHints.password],
-                              scrollPadding: const EdgeInsets.only(bottom: 96),
-                              style: const TextStyle(
-                                color: profileInk,
-                                fontSize: 14,
-                              ),
-                              onSubmitted: (_) => _login(),
-                              decoration: _decoration(
-                                l10n(context).enterYourPassword,
-                                Icons.lock_outline_rounded,
-                                suffix: IconButton(
-                                  tooltip: isPasswordVisible
-                                      ? l10n(context).hidePassword
-                                      : l10n(context).showPassword,
-                                  icon: Icon(
-                                    isPasswordVisible
-                                        ? Icons.visibility_outlined
-                                        : Icons.visibility_off_outlined,
-                                    color: const Color(0xFF6992B0),
-                                    size: 20,
-                                  ),
-                                  onPressed: () => setState(
-                                    () =>
-                                        isPasswordVisible = !isPasswordVisible,
+                              const SizedBox(height: 8),
+                              TextField(
+                                key: const ValueKey('login-password'),
+                                controller: passwordController,
+                                obscureText: !isPasswordVisible,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                textInputAction: TextInputAction.done,
+                                autofillHints: const [AutofillHints.password],
+                                scrollPadding: const EdgeInsets.only(
+                                  bottom: 96,
+                                ),
+                                style: const TextStyle(
+                                  color: profileInk,
+                                  fontSize: 14,
+                                ),
+                                onSubmitted: (_) => _login(),
+                                decoration: _decoration(
+                                  l10n(context).enterYourPassword,
+                                  Icons.lock_outline_rounded,
+                                  suffix: IconButton(
+                                    tooltip: isPasswordVisible
+                                        ? l10n(context).hidePassword
+                                        : l10n(context).showPassword,
+                                    icon: Icon(
+                                      isPasswordVisible
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                      color: const Color(0xFF6992B0),
+                                      size: 20,
+                                    ),
+                                    onPressed: () => setState(
+                                      () => isPasswordVisible =
+                                          !isPasswordVisible,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            SizedBox(height: compact ? 20 : 24),
-                            ElevatedButton(
-                              key: const ValueKey('login-submit'),
-                              onPressed: _loggingIn ? null : _login,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: profileBlue,
-                                foregroundColor: Colors.white,
-                                disabledBackgroundColor: profileButton,
-                                minimumSize: const Size.fromHeight(52),
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(18),
+                              SizedBox(height: compact ? 20 : 24),
+                              ElevatedButton(
+                                key: const ValueKey('login-submit'),
+                                onPressed: _loggingIn ? null : _login,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: profileBlue,
+                                  foregroundColor: Colors.white,
+                                  disabledBackgroundColor: profileButton,
+                                  minimumSize: const Size.fromHeight(52),
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      l10n(context).signIn,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    SizedBox(width: 8),
+                                    Icon(Icons.arrow_forward_rounded, size: 18),
+                                  ],
                                 ),
                               ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
+                              SizedBox(height: compact ? 8 : 16),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 2,
                                 children: [
                                   Text(
-                                    l10n(context).signIn,
+                                    l10n(context).newToPlanit,
                                     style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF6C879A),
+                                      fontSize: 12,
                                     ),
                                   ),
-                                  SizedBox(width: 8),
-                                  Icon(Icons.arrow_forward_rounded, size: 18),
+                                  TextButton(
+                                    onPressed: _loggingIn
+                                        ? null
+                                        : () {
+                                            FocusScope.of(context).unfocus();
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (_) => SignupScreen(
+                                                  accounts: widget.accounts,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: profileBlue,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      l10n(context).signUp,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               ),
-                            ),
-                            SizedBox(height: compact ? 8 : 16),
-                            Wrap(
-                              alignment: WrapAlignment.center,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 2,
-                              children: [
-                                Text(
-                                  l10n(context).newToPlanit,
-                                  style: TextStyle(
-                                    color: Color(0xFF6C879A),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: _loggingIn
-                                      ? null
-                                      : () {
-                                          FocusScope.of(context).unfocus();
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) => SignupScreen(
-                                                accounts: widget.accounts,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: profileBlue,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    l10n(context).signUp,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ),
