@@ -547,8 +547,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final entries = widget.controller.entriesOn(day);
     final selected = day == _selected;
     final currentMonth = day.month == _month.month && day.year == _month.year;
-    final slots = ((height - 30) / 15).floor().clamp(1, 3);
-    final visibleCount = entries.length > slots ? slots - 1 : entries.length;
+    const dateHeight = 22.0;
+    const entryHeight = 14.0;
+    final slots = ((height - 6 - dateHeight) / entryHeight).floor().clamp(0, 3).toInt();
+    final visibleCount = slots == 0
+        ? 0
+        : entries.length > slots ? slots - 1 : entries.length;
     final weekend = day.weekday == 7
         ? const Color(0xFFC87878)
         : const Color(0xFF7092BF);
@@ -577,27 +581,31 @@ class _CalendarScreenState extends State<CalendarScreen> {
             },
             child: Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Text(
-                    '${day.day}',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: selected
-                          ? Colors.white
-                          : !currentMonth
-                          ? const Color(0xFFAFC2CF)
-                          : _colorWeekends && day.weekday >= 6
-                          ? weekend
-                          : _ink,
+                SizedBox(
+                  height: dateHeight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${day.day}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: selected
+                            ? Colors.white
+                            : !currentMonth
+                            ? const Color(0xFFAFC2CF)
+                            : _colorWeekends && day.weekday >= 6
+                            ? weekend
+                            : _ink,
+                      ),
                     ),
                   ),
                 ),
                 for (var i = 0; i < visibleCount; i++)
                   Container(
                     width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 2),
+                    height: entryHeight,
+                    clipBehavior: Clip.hardEdge,
                     padding: const EdgeInsets.only(left: 2),
                     decoration: BoxDecoration(
                       color: Color(
@@ -625,14 +633,18 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       ),
                     ),
                   ),
-                if (entries.length > visibleCount)
-                  Text(
-                    l10n(
-                      context,
-                    ).calendarOverflow(entries.length - visibleCount),
-                    style: TextStyle(
-                      fontSize: 9,
-                      color: selected ? Colors.white70 : _muted,
+                if (slots > 0 && entries.length > visibleCount)
+                  SizedBox(
+                    height: entryHeight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        l10n(context).calendarOverflow(entries.length - visibleCount),
+                        style: TextStyle(
+                          fontSize: 9,
+                          color: selected ? Colors.white70 : _muted,
+                        ),
+                      ),
                     ),
                   ),
               ],

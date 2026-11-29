@@ -1848,33 +1848,44 @@ def _overlay_english_text(result: dict, translated: dict) -> dict:
 
 
 async def _localize_recommendation(room_id: str, result: dict, language: str) -> dict:
+    original = {**result, 'language': language, 'place_language': 'ko'}
     if language != 'en':
-        return {**result, 'language': 'ko', 'place_language': 'ko'}
+        return original
     plan = result.get('plan') or {}
     revision = _course_text_revision(plan)
-    # Version invalidates previously cached translations that omitted Kakao place labels.
     translation_schema_version = 2
-    cache_ref = (db.collection('rooms').document(room_id)
-                 .collection('recommendation_localizations').document('en'))
-    try:
-        cached_snap = cache_ref.get()
-    except GoogleAPICallError:
-        raise HTTPException(503, 'Could not load translated recommendation.')
-    cached = cached_snap.to_dict() or {} if cached_snap.exists else {}
-    translated = (cached.get('text')
-                  if cached.get('plan_revision') == revision
-                  and cached.get('translation_schema_version') == translation_schema_version
-                  else None)
-    if not _english_course_translation_is_valid(translated, plan):
+    room_ref = db.collection('rooms').document(room_id)
+    cache_ref = room_ref.collection('recommendation_localizations').document('en')
+
+    async def get_translation():
+        cached_snap = await asyncio.to_thread(cache_ref.get)
+        cached = (cached_snap.to_dict() or {}) if cached_snap.exists else {}
+        translated = (cached.get('text')
+                      if cached.get('plan_revision') == revision
+                      and cached.get('translation_schema_version') == translation_schema_version
+                      else None)
+        if _english_course_translation_is_valid(translated, plan):
+            return translated
         translated = await _translate_course_to_english(plan)
-        # Avoid overwriting a translation cache for a different/newer canonical plan.
-        latest = (db.collection('rooms').document(room_id).collection('recommendations')
-                  .document('latest').get())
+        if not _english_course_translation_is_valid(translated, plan):
+            return None
+        latest = await asyncio.to_thread(room_ref.collection('recommendations').document('latest').get)
         if latest.exists and _course_text_revision((latest.to_dict() or {}).get('plan') or {}) == revision:
-            cache_ref.set({'plan_revision': revision, 'text': translated,
-                           'translation_schema_version': translation_schema_version,
-                           'translated_at': datetime.now(timezone.utc), 'model': OPENROUTER_MODEL})
-    return _overlay_english_text(result, translated)
+            try:
+                await asyncio.to_thread(cache_ref.set, {
+                    'plan_revision': revision, 'text': translated,
+                    'translation_schema_version': translation_schema_version,
+                    'translated_at': datetime.now(timezone.utc), 'model': OPENROUTER_MODEL,
+                })
+            except GoogleAPICallError:
+                pass
+        return translated
+
+    try:
+        translation = await asyncio.wait_for(get_translation(), timeout=6)
+    except (TimeoutError, HTTPException, GoogleAPICallError):
+        return original
+    return _overlay_english_text(result, translation) if translation is not None else original
 
 
 _active_recommendations: set[str] = set()

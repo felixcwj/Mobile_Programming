@@ -275,35 +275,35 @@ class RoomsController extends ChangeNotifier {
         final stops = <CourseStop>[];
         String? recommendationSource;
         String? recommendedRegion;
+        var recommendationStale = false;
         var roomStatus = status == 'confirmed'
             ? RoomStatus.confirmed : RoomStatus.collecting;
         try {
           final recommendation = await service.request(
               'GET', '/rooms/${Uri.encodeComponent(id)}/recommendation');
-          if (roomStatus == RoomStatus.confirmed || recommendation['is_stale'] != true) {
-            final area = recommendation['meeting_area'];
-            if (area is Map) recommendedRegion = area['name']?.toString();
-            final plan = recommendation['plan'];
-            if (plan is Map && plan['recommendation_source'] == 'kakao_verified_rule_based') {
-              recommendationSource = 'kakao_verified_rule_based';
+          recommendationStale = roomStatus != RoomStatus.confirmed && recommendation['is_stale'] == true;
+          final area = recommendation['meeting_area'];
+          if (area is Map) recommendedRegion = area['name']?.toString();
+          final plan = recommendation['plan'];
+          if (plan is Map && plan['recommendation_source'] == 'kakao_verified_rule_based') {
+            recommendationSource = 'kakao_verified_rule_based';
+          }
+          if (plan is Map && plan['stops'] is List) {
+            for (final stop in plan['stops'] as List) {
+              if (stop is! Map) continue;
+              stops.add(CourseStop(
+                time: (stop['start_time'] ?? '').toString(),
+                title: (stop['name'] ?? stop['activity'] ?? '').toString(),
+                description: '${stop['activity'] ?? ''} · ${stop['address'] ?? ''}',
+                placeId: stop['place_id']?.toString(),
+                attendeeUids: (stop['attendee_uids'] as List? ?? [])
+                    .whereType<String>().toList(growable: false),
+              ));
             }
-            if (plan is Map && plan['stops'] is List) {
-              for (final stop in plan['stops'] as List) {
-                if (stop is! Map) continue;
-                stops.add(CourseStop(
-                  time: (stop['start_time'] ?? '').toString(),
-                  title: (stop['name'] ?? stop['activity'] ?? '').toString(),
-                  description: '${stop['activity'] ?? ''} · ${stop['address'] ?? ''}',
-                  placeId: stop['place_id']?.toString(),
-                  attendeeUids: (stop['attendee_uids'] as List? ?? [])
-                      .whereType<String>().toList(growable: false),
-                ));
-              }
-              final revision = recommendation['recommendation_id'] ?? recommendation['source_revision'];
-              if (revision is String) revisions[id] = revision;
-              if (stops.isNotEmpty && roomStatus != RoomStatus.confirmed) {
-                roomStatus = RoomStatus.recommended;
-              }
+            final revision = recommendation['recommendation_id'] ?? recommendation['source_revision'];
+            if (!recommendationStale && revision is String) revisions[id] = revision;
+            if (stops.isNotEmpty && roomStatus != RoomStatus.confirmed) {
+              roomStatus = RoomStatus.recommended;
             }
           }
         } on PlanitApiException catch (e) {
@@ -319,6 +319,7 @@ class RoomsController extends ChangeNotifier {
           date: start ?? DateTime.tryParse((detail['appointment_day'] ?? '').toString()),
           end: end,
           appointmentVersion: version,
+          recommendationStale: recommendationStale,
           region: status == 'confirmed' && (location?.isNotEmpty ?? false)
               ? location!
               : recommendedRegion ?? '지역 미정',

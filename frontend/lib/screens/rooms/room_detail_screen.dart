@@ -349,7 +349,9 @@ class RoomDetailScreen extends StatelessWidget {
                     label: Text(
                       controller.isRecommending(roomId)
                           ? l10n(context).generatingAiRecommendations
-                          : l10n(context).regenerateAiRecommendations,
+                          : room.course.isEmpty
+                              ? l10n(context).generateFirstItinerary
+                              : l10n(context).regenerateAiRecommendations,
                     ),
                     onPressed: controller.isRecommending(roomId)
                         ? null

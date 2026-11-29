@@ -61,6 +61,7 @@ class PlanRoom {
     this.end,
     this.recommendationSource,
     this.appointmentVersion,
+    this.recommendationStale = false,
     this.subtitle = '',
     this.subtitleEn = '',
     this.keywords = const [],
@@ -81,6 +82,7 @@ class PlanRoom {
   final DateTime? end;
   final String? recommendationSource;
   final int? appointmentVersion;
+  final bool recommendationStale;
   final String subtitle;
   final String subtitleEn;
   final List<String> keywords;
@@ -112,6 +114,7 @@ class PlanRoom {
     end: clearDate ? null : end ?? this.end,
     recommendationSource: recommendationSource,
     appointmentVersion: appointmentVersion,
+    recommendationStale: recommendationStale,
     subtitle: subtitle,
     subtitleEn: subtitleEn,
     keywords: keywords,

@@ -7,6 +7,7 @@ import '../../services/rooms_controller.dart';
 import '../../services/planit_api.dart';
 import '../../widgets/planit_loading.dart';
 import 'room_widgets.dart';
+import 'room_conditions_screen.dart';
 import '../../widgets/planit_notice.dart';
 
 class AiResultScreen extends StatelessWidget {
@@ -52,7 +53,7 @@ class AiResultScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: Text(l10n(context).keepReviewing),
+            child: Text(l10n(context).cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
@@ -104,8 +105,10 @@ class AiResultScreen extends StatelessWidget {
             ? l10n(context).confirmedItinerary
             : l10n(context).aiRecommendations,
         child: PlanitLoadingOverlay(
-          loading: controller.isConfirming(roomId),
-          message: l10n(context).confirming,
+          loading: controller.isConfirming(roomId) || controller.isRecommending(roomId),
+          message: controller.isRecommending(roomId)
+              ? l10n(context).generatingAiRecommendations
+              : l10n(context).confirming,
           child: ListView(
             key: const ValueKey('itinerary-scroll'),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
@@ -240,6 +243,46 @@ class AiResultScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 24),
+              if (!confirmed && room.recommendationStale)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(l10n(context).outdatedItineraryNotice),
+                ),
+              if (!confirmed && controller.online)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => RoomConditionsScreen(
+                            controller: controller,
+                            roomId: roomId,
+                            initialDate: room.date,
+                            initialRegion: room.region,
+                          ),
+                        ),
+                      ),
+                      child: Text(l10n(context).editMyPlanPreferences),
+                    ),
+                    if (controller.canGenerate(roomId) &&
+                        !room.recommendationStale &&
+                        room.allSubmitted && room.date != null && room.course.isNotEmpty)
+                      OutlinedButton(
+                        onPressed: controller.isRecommending(roomId) ? null : () async {
+                          try {
+                            await controller.recommendRemote(roomId);
+                          } on PlanitApiException catch (error) {
+                            if (context.mounted) {
+                              showPlanitNotice(context, Text(displayError(context, error)));
+                            }
+                          }
+                        },
+                        child: Text(l10n(context).regenerateAiRecommendations),
+                      ),
+                  ],
+                ),
               RoomAction(
                 label: confirmed
                     ? l10n(context).planConfirmed
