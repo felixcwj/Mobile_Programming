@@ -77,12 +77,67 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Future<void> _search() async {
-    final event = await showSearch<CalendarEvent?>(
-      context: context,
-      delegate: _EventSearch(widget.controller, l10n(context).searchEvents),
+    final event = await Navigator.of(context).push<CalendarEvent>(
+      MaterialPageRoute(
+        builder: (_) => _CalendarSearchPage(controller: widget.controller),
+      ),
     );
     if (event != null && mounted) _select(event.start);
   }
+
+  Future<void> _openSettings() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => StatefulBuilder(
+        builder: (context, updatePage) => ProfilePageScaffold(
+          title: l10n(context).calendarSettings,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              Card(
+                color: Colors.white,
+                elevation: 0,
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: const BorderSide(color: Color(0xFFE1EDF5)),
+                ),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.palette_outlined, color: profileBlue),
+                      title: Text(l10n(context).categoryColors),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => showCalendarColors(context, widget.controller),
+                    ),
+                    const Divider(height: 1, indent: 16, endIndent: 16),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.date_range_outlined, color: profileBlue),
+                      title: Text(l10n(context).startOnMonday),
+                      value: _mondayFirst,
+                      onChanged: (value) {
+                        setState(() => _mondayFirst = value);
+                        updatePage(() {});
+                      },
+                    ),
+                    const Divider(height: 1, indent: 16, endIndent: 16),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.weekend_outlined, color: profileBlue),
+                      title: Text(l10n(context).highlightWeekends),
+                      value: _colorWeekends,
+                      onChanged: (value) {
+                        setState(() => _colorWeekends = value);
+                        updatePage(() {});
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 
   void _edit([CalendarEvent? event]) {
     if (event?.roomId != null) {
@@ -440,37 +495,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
           constraints: const BoxConstraints.tightFor(width: 36, height: 44),
           padding: EdgeInsets.zero,
         ),
-        PopupMenuButton<String>(
+        IconButton(
           tooltip: l10n(context).calendarSettings,
+          onPressed: _openSettings,
           icon: const Icon(Icons.tune_rounded, color: _ink, size: 22),
-          constraints: const BoxConstraints(minWidth: 180),
+          constraints: const BoxConstraints.tightFor(width: 36, height: 44),
           padding: EdgeInsets.zero,
-          onSelected: (value) {
-            if (value == 'colors') {
-              showCalendarColors(context, widget.controller);
-              return;
-            }
-            setState(() {
-              if (value == 'monday') _mondayFirst = !_mondayFirst;
-              if (value == 'weekend') _colorWeekends = !_colorWeekends;
-            });
-          },
-          itemBuilder: (_) => [
-            PopupMenuItem(
-              value: 'colors',
-              child: Text(l10n(context).categoryColors),
-            ),
-            CheckedPopupMenuItem(
-              value: 'monday',
-              checked: _mondayFirst,
-              child: Text(l10n(context).startOnMonday),
-            ),
-            CheckedPopupMenuItem(
-              value: 'weekend',
-              checked: _colorWeekends,
-              child: Text(l10n(context).highlightWeekends),
-            ),
-          ],
         ),
       ],
     ),
@@ -719,69 +749,103 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 }
 
-class _EventSearch extends SearchDelegate<CalendarEvent?> {
-  _EventSearch(this.controller, String label) : super(searchFieldLabel: label);
+class _CalendarSearchPage extends StatefulWidget {
+  const _CalendarSearchPage({required this.controller});
+
   final CalendarController controller;
 
   @override
-  ThemeData appBarTheme(BuildContext context) => profileTheme(context);
+  State<_CalendarSearchPage> createState() => _CalendarSearchPageState();
+}
+
+class _CalendarSearchPageState extends State<_CalendarSearchPage> {
+  final _search = TextEditingController();
 
   @override
-  List<Widget> buildActions(BuildContext context) => [
-    IconButton(
-      tooltip: l10n(context).clearSearch,
-      onPressed: () => query = '',
-      icon: const Icon(Icons.clear),
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ProfilePageScaffold(
+    title: l10n(context).searchEvents,
+    child: Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _search,
+            builder: (context, value, _) => TextField(
+              key: const ValueKey('calendar-search-input'),
+              controller: _search,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: l10n(context).searchEvents,
+                prefixIcon: const Icon(Icons.search_rounded, color: profileBlue),
+                suffixIcon: value.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: l10n(context).clearSearch,
+                        onPressed: _search.clear,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: ListenableBuilder(
+            listenable: Listenable.merge([_search, widget.controller]),
+            builder: (context, _) {
+              final query = _search.text.trim().toLowerCase();
+              final events = widget.controller.events
+                  .where((event) => '${event.title} ${event.location} ${event.notes}'
+                      .toLowerCase().contains(query))
+                  .toList()
+                ..sort((a, b) => a.start.compareTo(b.start));
+              if (events.isEmpty) {
+                return Center(child: Text(l10n(context).noMatchingEvents));
+              }
+              return ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                itemCount: events.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final event = events[index];
+                  return Material(
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      side: const BorderSide(color: Color(0xFFE1EDF5)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.circle,
+                        size: 10,
+                        color: Color(widget.controller.colorFor(event.category)),
+                      ),
+                      title: Text(
+                        event.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${planDateLabel(context, event.start)} · ${displayLabel(context, event.category.label)}',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.pop(context, event),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
     ),
-  ];
-
-  @override
-  Widget buildLeading(BuildContext context) => IconButton(
-    tooltip: l10n(context).closeSearch,
-    onPressed: () => close(context, null),
-    icon: const Icon(Icons.arrow_back),
-  );
-
-  @override
-  Widget buildResults(BuildContext context) => _results(context);
-
-  @override
-  Widget buildSuggestions(BuildContext context) => _results(context);
-
-  Widget _results(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    builder: (context, _) {
-      final search = query.trim().toLowerCase();
-      final events =
-          controller.events
-              .where(
-                (event) => '${event.title} ${event.location} ${event.notes}'
-                    .toLowerCase()
-                    .contains(search),
-              )
-              .toList()
-            ..sort((a, b) => a.start.compareTo(b.start));
-      if (events.isEmpty) {
-        return Center(child: Text(l10n(context).noMatchingEvents));
-      }
-      return ListView.builder(
-        itemCount: events.length,
-        itemBuilder: (_, index) {
-          final event = events[index];
-          return ListTile(
-            leading: Icon(
-              Icons.circle,
-              size: 10,
-              color: Color(controller.colorFor(event.category)),
-            ),
-            title: Text(event.title),
-            subtitle: Text(
-              '${planDateLabel(context, event.start)} · ${displayLabel(context, event.category.label)}',
-            ),
-            onTap: () => close(context, event),
-          );
-        },
-      );
-    },
   );
 }
