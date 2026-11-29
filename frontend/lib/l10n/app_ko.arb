@@ -1,5 +1,6 @@
 {
   "@@locale": "ko",
+  "loadingAccountDetails": "계정 정보를 불러오고 있어요…",
   "appTitle": "플랜잇",
   "language": "언어",
   "languageSaveFailed": "언어를 저장하지 못했어요. 다시 시도해 주세요.",

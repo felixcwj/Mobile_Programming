@@ -2,9 +2,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meetsync/main.dart';
 import 'package:meetsync/models/user_profile.dart';
 import 'package:meetsync/screens/home_screen.dart';
 import 'package:meetsync/screens/signup_screen.dart';
+import 'package:meetsync/screens/profile/profile_widgets.dart';
 import 'package:meetsync/services/firebase_accounts.dart';
 import 'package:meetsync/services/profile_repository.dart';
 
@@ -41,22 +43,30 @@ void main() {
   ) async {
     final accounts = _TestAccounts();
     await tester.pumpWidget(
-      MaterialApp(home: SignupScreen(accounts: accounts)),
+      MeetSyncApp(
+        initialLocale: const Locale('ko'),
+        home: SignupScreen(accounts: accounts),
+      ),
     );
 
     final fields = find.byType(TextFormField);
     expect(fields, findsNWidgets(4));
+    final theme = Theme.of(tester.element(fields.first));
+    expect(theme.colorScheme.primary, profileBlue);
+    expect(find.byKey(const ValueKey('planit-frame-surface')), findsOneWidget);
     expect(find.text('닉네임'), findsNothing);
     await tester.enterText(fields.at(0), 'Planner24');
     await tester.enterText(fields.at(1), 'planner@example.com');
     await tester.enterText(fields.at(2), 'test-password');
     await tester.enterText(fields.at(3), 'different-password');
+    await tester.ensureVisible(find.text('다음'));
     await tester.tap(find.text('다음'));
     await tester.pumpAndSettle();
     expect(find.text('비밀번호가 일치하지 않습니다.'), findsOneWidget);
     expect(accounts.attempts, 0);
 
     await tester.enterText(fields.at(3), 'test-password');
+    await tester.ensureVisible(find.text('다음'));
     await tester.tap(find.text('다음'));
     await tester.pumpAndSettle();
     expect(find.text('프로필 설정'), findsOneWidget);
@@ -64,12 +74,14 @@ void main() {
     expect(fields, findsOneWidget);
     expect(accounts.attempts, 0);
 
+    await tester.ensureVisible(find.text('회원가입 완료'));
     await tester.tap(find.text('회원가입 완료'));
     await tester.pumpAndSettle();
     expect(find.text('닉네임은 2~12자로 입력해 주세요.'), findsOneWidget);
     expect(accounts.attempts, 0);
 
     await tester.enterText(fields, '테스트 플래너');
+    await tester.ensureVisible(find.text('회원가입 완료'));
     await tester.tap(find.text('회원가입 완료'));
     await tester.pumpAndSettle();
     expect(accounts.attempts, 1);
@@ -80,4 +92,86 @@ void main() {
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(SignupScreen, skipOffstage: false), findsNothing);
   });
+
+  for (final size in [
+    const Size(320, 568),
+    const Size(800, 1280),
+    const Size(1280, 800),
+  ]) {
+    for (final locale in [const Locale('ko'), const Locale('en')]) {
+      testWidgets('signup frame and keyboard fit $size in $locale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPadding);
+        addTearDown(tester.view.resetViewInsets);
+        final accounts = _TestAccounts();
+        await tester.pumpWidget(
+          MeetSyncApp(
+            initialLocale: locale,
+            home: SignupScreen(accounts: accounts),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final frameFinder = find.byKey(const ValueKey('planit-frame-surface'));
+        final initialFrame = tester.getRect(frameFinder);
+        expect(initialFrame.left, greaterThanOrEqualTo(16));
+        expect(initialFrame.right, lessThanOrEqualTo(size.width - 16));
+        expect(initialFrame.top, greaterThanOrEqualTo(44));
+        expect(initialFrame.bottom, lessThanOrEqualTo(size.height - 44));
+        expect(
+          initialFrame.width,
+          lessThanOrEqualTo(size.width < 600 ? 440 : 600),
+        );
+        expect(initialFrame.height, lessThanOrEqualTo(960));
+        expect(find.text('1 / 2'), findsOneWidget);
+
+        final fields = find.byType(TextFormField);
+        await tester.enterText(fields.at(0), 'Planner24');
+        await tester.enterText(fields.at(1), 'planner@example.com');
+        await tester.enterText(fields.at(2), 'test-password');
+        await tester.enterText(fields.at(3), 'test-password');
+        final next = find.widgetWithText(
+          FilledButton,
+          locale.languageCode == 'ko' ? '다음' : 'Next',
+        );
+        tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(next);
+        await tester.tap(next);
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(tester.getRect(frameFinder), initialFrame);
+
+        tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+        await tester.pumpAndSettle();
+        final create = find.widgetWithText(
+          FilledButton,
+          locale.languageCode == 'ko' ? '회원가입 완료' : 'Create account',
+        );
+        await tester.ensureVisible(create);
+        await tester.tap(create);
+        await tester.pumpAndSettle();
+        expect(accounts.attempts, 0);
+        expect(tester.takeException(), isNull);
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byTooltip(locale.languageCode == 'ko' ? '뒤로' : 'Back'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('1 / 2'), findsOneWidget);
+        expect(
+          tester.widget<TextFormField>(fields.first).controller!.text,
+          'Planner24',
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 }

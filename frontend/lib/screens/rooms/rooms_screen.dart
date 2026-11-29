@@ -7,6 +7,7 @@ import '../../widgets/planit_mascot.dart';
 import '../profile/profile_widgets.dart';
 import 'room_detail_screen.dart';
 import 'room_widgets.dart';
+import '../../widgets/planit_page_frame.dart';
 
 const _muted = Color(0xFF6C879A);
 
@@ -50,22 +51,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
       backgroundColor: const Color(0xFFF0F5F9),
       body: SafeArea(
         child: Center(
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 440),
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-            decoration: BoxDecoration(
-              color: profileSurface,
-              borderRadius: BorderRadius.circular(40),
-              border: Border.all(color: const Color(0xFFB9E4F8), width: 1.5),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1629ACF0),
-                  blurRadius: 32,
-                  spreadRadius: 3,
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
+          child: PlanitPageFrame(
             child: ListenableBuilder(
               listenable: widget.controller,
               builder: (context, _) {
@@ -156,7 +142,9 @@ class _RoomsScreenState extends State<RoomsScreen> {
                                           ),
                                         ),
                                         TextSpan(
-                                          text: l10n(context).planCountSuffix(rooms.length),
+                                          text: l10n(
+                                            context,
+                                          ).planCountSuffix(rooms.length),
                                           style: TextStyle(
                                             color: profileInk,
                                             fontSize: 16,

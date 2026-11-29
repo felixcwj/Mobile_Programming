@@ -9,6 +9,7 @@ import '../services/profile_repository.dart';
 import 'home_screen.dart';
 import 'profile/profile_widgets.dart';
 import '../widgets/planit_notice.dart';
+import '../widgets/planit_mascot.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key, this.accounts});
@@ -71,10 +72,12 @@ class _SignupScreenState extends State<SignupScreen> {
   @override
   Widget build(BuildContext context) => _SignupForm(
     title: l10n(context).signUp,
+    step: 1,
     formKey: _formKey,
     children: [
       _SignupField(
         label: l10n(context).username,
+        icon: Icons.person_outline_rounded,
         controller: _id,
         hint: l10n(context).lettersNumbersOrUnderscores,
         autofillHints: const [AutofillHints.newUsername],
@@ -85,6 +88,7 @@ class _SignupScreenState extends State<SignupScreen> {
       ),
       _SignupField(
         label: l10n(context).email,
+        icon: Icons.mail_outline_rounded,
         controller: _email,
         keyboardType: TextInputType.emailAddress,
         autofillHints: const [AutofillHints.email],
@@ -96,6 +100,7 @@ class _SignupScreenState extends State<SignupScreen> {
       ),
       _SignupField(
         label: l10n(context).password,
+        icon: Icons.lock_outline_rounded,
         controller: _password,
         hint: l10n(context).minimumPasswordLength,
         autofillHints: const [AutofillHints.newPassword],
@@ -108,6 +113,7 @@ class _SignupScreenState extends State<SignupScreen> {
       ),
       _SignupField(
         label: l10n(context).confirmPassword,
+        icon: Icons.lock_person_outlined,
         obscureText: !_confirmVisible,
         visibilityToggle: () =>
             setState(() => _confirmVisible = !_confirmVisible),
@@ -119,7 +125,18 @@ class _SignupScreenState extends State<SignupScreen> {
           return null;
         },
       ),
-      FilledButton(onPressed: _next, child: Text(l10n(context).next)),
+      FilledButton(
+        onPressed: _next,
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(l10n(context).next),
+            const SizedBox(width: 8),
+            const Icon(Icons.arrow_forward_rounded, size: 20),
+          ],
+        ),
+      ),
     ],
   );
 }
@@ -186,6 +203,7 @@ class _SignupProfileScreenState extends State<_SignupProfileScreen> {
     canPop: !_saving,
     child: _SignupForm(
       title: l10n(context).setUpYourProfile,
+      step: 2,
       formKey: _formKey,
       children: [
         Center(child: ProfileAvatar(bytes: _photo, radius: 48)),
@@ -204,6 +222,7 @@ class _SignupProfileScreenState extends State<_SignupProfileScreen> {
         const SizedBox(height: 24),
         _SignupField(
           label: l10n(context).nickname,
+          icon: Icons.badge_outlined,
           controller: _nickname,
           enabled: !_saving,
           hint: l10n(context).nicknameLength,
@@ -214,6 +233,7 @@ class _SignupProfileScreenState extends State<_SignupProfileScreen> {
         ),
         FilledButton(
           onPressed: _saving || _picking ? null : _finish,
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           child: Text(
             _saving ? l10n(context).saving : l10n(context).createAccount,
           ),
@@ -226,35 +246,84 @@ class _SignupProfileScreenState extends State<_SignupProfileScreen> {
 class _SignupForm extends StatelessWidget {
   const _SignupForm({
     required this.title,
+    required this.step,
     required this.formKey,
     required this.children,
   });
 
   final String title;
+  final int step;
   final GlobalKey<FormState> formKey;
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title), centerTitle: true),
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+  Widget build(BuildContext context) => ProfilePageScaffold(
+    title: title,
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final padding = constraints.maxWidth < 360 ? 20.0 : 28.0;
+        return SingleChildScrollView(
+          key: const ValueKey('signup-scroll'),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.all(padding),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: (constraints.maxHeight - padding * 2).clamp(
+                0.0,
+                double.infinity,
+              ),
+            ),
             child: AutofillGroup(
               child: Form(
                 key: formKey,
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: children,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            step == 1
+                                ? l10n(context).accountInformation
+                                : l10n(context).profile,
+                            style: const TextStyle(
+                              color: profileInk,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '$step / 2',
+                          style: const TextStyle(
+                            color: profileBlue,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    LinearProgressIndicator(
+                      value: step / 2,
+                      minHeight: 5,
+                      borderRadius: BorderRadius.circular(8),
+                      backgroundColor: profileButton,
+                      color: profileBlue,
+                    ),
+                    const SizedBox(height: 28),
+                    if (step == 1) ...[
+                      const Center(child: PlanitMascot(size: 64)),
+                      const SizedBox(height: 24),
+                    ],
+                    ...children,
+                  ],
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     ),
   );
 }
@@ -262,6 +331,7 @@ class _SignupForm extends StatelessWidget {
 class _SignupField extends StatelessWidget {
   const _SignupField({
     required this.label,
+    required this.icon,
     required this.validator,
     this.controller,
     this.hint,
@@ -273,6 +343,7 @@ class _SignupField extends StatelessWidget {
   });
 
   final String label;
+  final IconData icon;
   final String? Function(String) validator;
   final TextEditingController? controller;
   final String? hint;
@@ -284,7 +355,7 @@ class _SignupField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 18),
+    padding: const EdgeInsets.only(bottom: 20),
     child: TextFormField(
       controller: controller,
       enabled: enabled,
@@ -293,12 +364,43 @@ class _SignupField extends StatelessWidget {
       obscureText: obscureText,
       autocorrect: false,
       enableSuggestions: visibilityToggle == null,
+      textInputAction: TextInputAction.next,
+      scrollPadding: const EdgeInsets.all(32),
+      style: const TextStyle(color: profileInk, fontSize: 14),
       validator: (value) => validator(value ?? ''),
       autovalidateMode: AutovalidateMode.onUserInteraction,
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        hintStyle: const TextStyle(color: Color(0xFF90A5B5), fontSize: 13),
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 18,
+        ),
+        prefixIcon: Icon(icon, color: const Color(0xFF6992B0), size: 21),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: const BorderSide(color: Color(0xFFDDEBF4)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: const BorderSide(color: profileBlue, width: 2),
+        ),
+        errorMaxLines: 3,
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(color: Theme.of(context).colorScheme.error),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(
+            color: Theme.of(context).colorScheme.error,
+            width: 2,
+          ),
+        ),
         suffixIcon: visibilityToggle == null
             ? null
             : IconButton(
@@ -308,6 +410,8 @@ class _SignupField extends StatelessWidget {
                     : l10n(context).hidePassword,
                 icon: Icon(
                   obscureText ? Icons.visibility_off : Icons.visibility,
+                  color: const Color(0xFF6992B0),
+                  size: 21,
                 ),
               ),
       ),

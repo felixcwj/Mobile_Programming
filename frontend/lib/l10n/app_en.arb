@@ -1,5 +1,6 @@
 {
   "@@locale": "en",
+  "loadingAccountDetails": "Loading your account…",
   "appTitle": "PlanIt",
   "language": "Language",
   "languageSaveFailed": "Could not save your language. Please try again.",

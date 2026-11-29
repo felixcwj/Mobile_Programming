@@ -65,39 +65,40 @@ class _DelayedRooms extends RoomsController {
 }
 
 void main() {
-  testWidgets('itinerary stays inside a phone frame on phone and desktop', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final rooms = RoomsController.demo();
-    addTearDown(rooms.dispose);
-    for (final width in [320.0, 1200.0]) {
-      tester.view.physicalSize = Size(width, 844);
-      await tester.pumpWidget(
-        app(AiResultScreen(roomId: 'after-work', controller: rooms)),
-      );
-      await tester.pumpAndSettle();
-      final frame = tester.getRect(
-        find
-            .descendant(
-              of: find.byKey(const ValueKey('room-page-frame')),
-              matching: find.byType(DecoratedBox),
-            )
-            .first,
-      );
-      final content = tester.getRect(
-        find.byKey(const ValueKey('itinerary-scroll')),
-      );
-      expect(frame.width, lessThanOrEqualTo(440));
-      expect(frame.center.dx, closeTo(width / 2, .1));
-      expect(content.left, greaterThanOrEqualTo(frame.left));
-      expect(content.right, lessThanOrEqualTo(frame.right));
-      await tester.scrollUntilVisible(find.byType(RoomAction), 180);
-      expect(tester.takeException(), isNull);
-    }
-  });
+  testWidgets(
+    'itinerary stays inside the responsive frame on small and large screens',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final rooms = RoomsController.demo();
+      addTearDown(rooms.dispose);
+      for (final width in [320.0, 1200.0]) {
+        tester.view.physicalSize = Size(width, 844);
+        await tester.pumpWidget(
+          app(AiResultScreen(roomId: 'after-work', controller: rooms)),
+        );
+        await tester.pumpAndSettle();
+        final frame = tester.getRect(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey('room-page-frame')),
+                matching: find.byType(DecoratedBox),
+              )
+              .first,
+        );
+        final content = tester.getRect(
+          find.byKey(const ValueKey('itinerary-scroll')),
+        );
+        expect(frame.width, lessThanOrEqualTo(width < 600 ? 440 : 600));
+        expect(frame.center.dx, closeTo(width / 2, .1));
+        expect(content.left, greaterThanOrEqualTo(frame.left));
+        expect(content.right, lessThanOrEqualTo(frame.right));
+        await tester.scrollUntilVisible(find.byType(RoomAction), 180);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 
   testWidgets('confirmation shows bouncing mascot until server completion', (
     tester,

@@ -10,6 +10,7 @@ import '../widgets/planit_mascot.dart';
 import '../widgets/scroll_time_picker.dart';
 import 'profile/profile_widgets.dart';
 import '../widgets/planit_notice.dart';
+import '../widgets/planit_page_frame.dart';
 
 class CreatedRoom {
   final String name;
@@ -144,22 +145,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
       backgroundColor: const Color(0xFFF0F5F9),
       body: SafeArea(
         child: Center(
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 440),
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-            decoration: BoxDecoration(
-              color: profileSurface,
-              borderRadius: BorderRadius.circular(36),
-              border: Border.all(color: const Color(0xFFCAE8F7), width: 1.5),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1429ACF0),
-                  blurRadius: 28,
-                  offset: Offset(0, 8),
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
+          child: PlanitPageFrame(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

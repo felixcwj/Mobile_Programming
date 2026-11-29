@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/planit_l10n.dart';
 import '../../models/plan_room.dart';
 import '../profile/profile_widgets.dart';
+import '../../widgets/planit_page_frame.dart';
 
 const roomBlue = profileBlue;
 const roomTint = profileButton;
@@ -125,23 +126,8 @@ class RoomPageScaffold extends StatelessWidget {
       backgroundColor: const Color(0xFFF0F5F9),
       body: SafeArea(
         child: Center(
-          child: Container(
+          child: PlanitPageFrame(
             key: const ValueKey('room-page-frame'),
-            constraints: const BoxConstraints(maxWidth: 440),
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-            decoration: BoxDecoration(
-              color: roomBackground,
-              borderRadius: BorderRadius.circular(40),
-              border: Border.all(color: const Color(0xFFB9E4F8), width: 1.5),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1629ACF0),
-                  blurRadius: 32,
-                  spreadRadius: 3,
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
                 Padding(

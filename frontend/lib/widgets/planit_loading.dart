@@ -134,9 +134,12 @@ class PlanitLoadingOverlay extends StatelessWidget {
                     color: profileSurface.withValues(alpha: .98),
                   ),
                   Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: PlanitLoading(message: message),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: PlanitLoading(message: message),
+                      ),
                     ),
                   ),
                 ],
