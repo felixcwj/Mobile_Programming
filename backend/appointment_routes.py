@@ -148,6 +148,7 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
         room = room_for_member(room_id, uid)
         if room.get("owner_uid") != uid:
             raise HTTPException(403, "약속 확정은 방장만 할 수 있습니다.")
+        base_room = room_ref(room_id).get()
         conditions = collect_constraints(room_id, uid)
         rec_ref = room_ref(room_id).collection("recommendations").document("latest")
         recommendation = rec_ref.get()
@@ -180,7 +181,7 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
         def apply(transaction):
             current = ref.get(transaction=transaction)
             latest = rec_ref.get(transaction=transaction)
-            if not current.exists or not latest.exists:
+            if not current.exists or not latest.exists or current.update_time != base_room.update_time:
                 raise HTTPException(409, "약속 방 또는 추천 정보가 변경되었습니다.")
             live = current.to_dict() or {}
             current_rec = latest.to_dict() or {}
@@ -200,6 +201,7 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
                 "starts_at": starts_at,
                 "ends_at": ends_at,
                 "location": location,
+                "course": stops,
                 "version": new_version,
                 "recommendation_revision": body.recommendation_revision,
                 "confirmed_by": uid,
@@ -281,18 +283,7 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
         if current_appointment.get('version') != body.version:
             raise HTTPException(409, '약속 날짜가 다른 곳에서 수정되었습니다.')
         if current_room.get('owner_uid') != uid:
-            proposal_ref = ref.collection('date_change_requests').document()
-            proposal = {
-                'request_id': proposal_ref.id, 'date': body.date.isoformat(),
-                'version': body.version, 'additional_notes': body.additional_notes,
-                'status': 'pending', 'created_by': uid,
-                'voters': list(current_room.get('member_uids', [])), 'votes': {uid: True},
-                'created_at': datetime.now(timezone.utc),
-            }
-            proposal_ref.create(proposal)
-            return {'room_id': room_id, 'proposal_created': True, 'date_change_request': proposal,
-                    'recommendation_needs_refresh': False, 'recommendation_status': 'awaiting_votes',
-                    'message': '방 구성원 전체의 동의를 받으면 일정이 변경됩니다.'}
+            raise HTTPException(403, '약속 날짜 변경은 방장만 할 수 있습니다.')
 
         @firestore.transactional
         def apply(transaction):
@@ -332,7 +323,7 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
         return await refresh_recommendation(room_id, uid, {
             "room_id": room_id,
             "appointment": appointment,
-            "recommendation_needs_refresh": changed,
+            "recommendation_needs_refresh": False,
             "availability": availability,
         })
 
@@ -349,56 +340,8 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
     @router.post('/rooms/{room_id}/appointment/date-requests/{request_id}/vote')
     async def vote_date_change(room_id: str, request_id: str, body: DateChangeVote, user: User):
         uid = user['uid']
-        ref = room_ref(room_id)
-        request_ref = ref.collection('date_change_requests').document(request_id)
-
-        @firestore.transactional
-        def apply(transaction):
-            room_snap = ref.get(transaction=transaction)
-            request_snap = request_ref.get(transaction=transaction)
-            if not room_snap.exists or not request_snap.exists:
-                raise HTTPException(404, '방 또는 날짜 변경 요청을 찾을 수 없습니다.')
-            room = room_snap.to_dict() or {}
-            request = request_snap.to_dict() or {}
-            voters = list(request.get('voters', []))
-            if uid not in room.get('member_uids', []) or uid not in voters:
-                raise HTTPException(403, '투표 권한이 없습니다.')
-            if request.get('status') != 'pending':
-                raise HTTPException(409, '이미 처리된 날짜 변경 요청입니다.')
-            if set(voters) != set(room.get('member_uids', [])):
-                raise HTTPException(409, '참여자 구성이 바뀌어 새 요청이 필요합니다.')
-            appointment = room.get('confirmed_appointment')
-            if not appointment or appointment.get('version') != request.get('version'):
-                raise HTTPException(409, '약속이 변경되어 새 요청이 필요합니다.')
-            votes = dict(request.get('votes', {}))
-            votes[uid] = body.approve
-            approved = bool(body.approve and all(votes.get(voter) is True for voter in voters))
-            new_status = 'rejected' if not body.approve else ('approved' if approved else 'pending')
-            updates = {'votes': votes, 'status': new_status}
-            if approved:
-                starts = appointment['starts_at'].astimezone(KST)
-                ends = appointment['ends_at'].astimezone(KST)
-                target = date.fromisoformat(request['date'])
-                starts_at, ends_at = appointment_window(target, starts.time().isoformat(), ends.time().isoformat())
-                updated = {**appointment, 'date': target.isoformat(), 'starts_at': starts_at,
-                           'ends_at': ends_at, 'version': appointment['version'] + 1,
-                           'recommendation_revision': None}
-                if request.get('additional_notes') is not None:
-                    updated['additional_notes'] = request['additional_notes']
-                transaction.update(ref, {'confirmed_appointment': updated, 'updated_at': firestore.SERVER_TIMESTAMP})
-                for member_uid in voters:
-                    transaction.set(own_history(member_uid, room_id), history_data(room_id, room, updated, member_uid))
-                updates['approved_at'] = datetime.now(timezone.utc)
-            transaction.update(request_ref, updates)
-            request.update(updates)
-            return request, approved
-
-        request, applied = apply(db.transaction())
-        result = {'room_id': room_id, 'date_change_request': request, 'recommendation_needs_refresh': applied}
-        if applied:
-            return await refresh_recommendation(room_id, uid, result)
-        result['recommendation_status'] = ('rejected' if request['status'] == 'rejected' else 'awaiting_votes')
-        return result
+        room_for_member(room_id, user["uid"])
+        raise HTTPException(410, "날짜 변경 투표는 종료되었습니다.")
 
     @router.get("/rooms/{room_id}/appointment")
     def get_confirmed(room_id: str, user: User):

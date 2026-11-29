@@ -89,11 +89,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
           _end.text = _formatMinutes((minutes + 180).clamp(0, 1439).toInt());
         }
         if (response['submitted'] == true && raw is Map) {
-          final savedDate = DateTime.tryParse(
-            (raw['available_date'] ?? '').toString(),
-          );
           final activities = raw['activities'];
-          if (savedDate != null) _date = savedDate;
           _region.text = (raw['region'] ?? _region.text).toString();
           _start.text = (raw['start_time'] ?? _start.text).toString();
           _end.text = (raw['end_time'] ?? _end.text).toString();
@@ -121,20 +117,6 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
       c.dispose();
     }
     super.dispose();
-  }
-
-  Future<void> _pickDate() async {
-    final today = DateTime.now();
-    final first = DateTime(today.year, today.month, today.day);
-    final chosen = await showDatePicker(
-      context: context,
-      initialDate: _date.isBefore(first) ? first : _date,
-      firstDate: first,
-      lastDate: DateTime(today.year + 3),
-      builder: (context, child) =>
-          Theme(data: profileTheme(context), child: child!),
-    );
-    if (chosen != null && mounted) setState(() => _date = chosen);
   }
 
   String? _timeValidation(String? value) {
@@ -173,7 +155,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     try {
-      final proposed = await widget.controller.saveConditionsRemote(
+      await widget.controller.saveConditionsRemote(
         widget.roomId,
         region: _region.text.trim(),
         date: _date,
@@ -186,11 +168,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
       if (!mounted) return;
       showPlanitNotice(
         context,
-        Text(
-          proposed
-              ? l10n(context).changeRequestSentWaitingForMembersTo
-              : l10n(context).planPreferencesSaved,
-        ),
+        Text(l10n(context).planPreferencesSaved),
       );
       Navigator.pop(context, true);
     } on PlanitApiException catch (e) {
@@ -355,11 +333,6 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-                              trailing: const Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                color: roomBlue,
-                              ),
-                              onTap: _pickDate,
                             ),
                           ),
                           const SizedBox(height: 16),

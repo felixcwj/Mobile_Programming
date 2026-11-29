@@ -33,9 +33,9 @@ void main() {
       home: AiResultScreen(roomId: 'map-test', controller: controller),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('실제 장소 기반 자동 추천'), findsOneWidget);
+    expect(find.text('실제 장소 기반 자동 추천'), findsNothing);
     expect(find.text('카카오맵에서 위치 확인'), findsOneWidget);
-    expect(find.textContaining('유료 AI를 사용하지 않은'), findsOneWidget);
+    expect(find.textContaining('유료 AI를 사용하지 않은'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -50,6 +50,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final RoomsController _roomsController;
   bool _creatingRoom = false;
   bool _loadingRemote = false;
+  late bool _initialLoading;
+  Timer? _syncTimer;
+  bool _syncingRooms = false;
+  int _syncDelaySeconds = 15;
+
+  void _scheduleSync() {
+    _syncTimer?.cancel();
+    if (!mounted || !_roomsController.online ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    _syncTimer = Timer(Duration(seconds: _syncDelaySeconds), () async {
+      if (_syncingRooms || _loadingRemote) {
+        _scheduleSync();
+        return;
+      }
+      _syncingRooms = true;
+      try {
+        await _roomsController.refresh(onlyIfChanged: true);
+        _syncDelaySeconds = 15;
+      } catch (_) {
+        _syncDelaySeconds = (_syncDelaySeconds * 2).clamp(15, 60).toInt();
+      } finally {
+        _syncingRooms = false;
+      }
+      _scheduleSync();
+    });
+  }
   late final CalendarController _calendarController;
   late final ProfileRepository _profileRepository;
   late final Timer _clock;
@@ -64,7 +90,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       rooms: widget.initialRooms,
       api: widget.api ?? (widget.accounts == null ? null : PlanitApi()),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadRemote());
+    _initialLoading = _roomsController.online;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _loadRemote();
+      _scheduleSync();
+    });
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -83,6 +113,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
     _clock.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _calendarController.dispose();
@@ -92,8 +123,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncTimer?.cancel();
     if (state == AppLifecycleState.resumed) {
       _loadRemote();
+      _scheduleSync();
       setState(() {});
     }
   }
@@ -111,6 +144,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) _showMessage(l10n(context).couldNotLoadServerDataPleaseTry);
     } finally {
       _loadingRemote = false;
+      if (mounted && _initialLoading) setState(() => _initialLoading = false);
     }
   }
 
@@ -438,6 +472,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               : 20,
                         ),
                         child: HomeDashboard(
+                          loadingTasks: _initialLoading,
                           controller: _calendarController,
                           now: DateTime.now(),
                           onOpenEntry: _openEntry,

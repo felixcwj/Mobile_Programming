@@ -162,7 +162,7 @@ void main() {
         {
           'roomId': 'r1',
           'region': '성수',
-          'date': DateTime(2031, 3, 2),
+          'date': DateTime(2031, 1, 1),
           'start': '13:05',
           'end': '18:25',
           'budget': 35000,

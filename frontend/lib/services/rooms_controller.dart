@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 
 import '../models/calendar_event.dart';
 import '../models/plan_room.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'planit_api.dart';
 
 typedef RoomCreationResult = ({PlanRoom room, bool scheduleSaved});
@@ -18,22 +17,10 @@ class RoomsController extends ChangeNotifier {
   bool get online => api != null;
   final Map<String, String> _revisions = {};
   final Map<String, String> _roomOwners = {};
-  final Map<String, List<Map<String, dynamic>>> _pendingDecisions = {};
-  final Map<String, List<Map<String, dynamic>>> _pendingDateRequests = {};
-  final Set<String> _voting = {};
-  List<Map<String, dynamic>> pendingDecisions(String id) => List.unmodifiable(_pendingDecisions[id] ?? []);
-  List<Map<String, dynamic>> pendingDateRequests(String id) => List.unmodifiable(_pendingDateRequests[id] ?? []);
-  bool isVoting(String id) => _voting.contains(id);
-  bool canVote(Map<String, dynamic> request) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final votes = request['votes'];
-    return uid != null && request['status'] == 'pending' &&
-        (votes is! Map || !votes.containsKey(uid));
-  }
   final Set<String> _confirming = {};
   final Set<String> _recommending = {};
   bool isRecommending(String id) => _recommending.contains(id);
-  bool canConfirm(String id) => !online || _roomOwners[id] == FirebaseAuth.instance.currentUser?.uid;
+  bool canConfirm(String id) => !online || (api?.currentUserId != null && _roomOwners[id] == api?.currentUserId);
   bool isConfirming(String id) => _confirming.contains(id);
   int _refreshGeneration = 0;
   bool _disposed = false;
@@ -162,7 +149,7 @@ class RoomsController extends ChangeNotifier {
     }
     // The local login session currently identifies its own member as "나".
     final memberIndex = current.members.indexWhere(
-      (member) => member.name == '나',
+      (member) => member.isSelf || member.name == '나',
     );
     if (memberIndex < 0) {
       throw StateError('The current member is not in this room.');
@@ -195,15 +182,20 @@ class RoomsController extends ChangeNotifier {
     return true;
   }
   /// Recover authoritative shared rooms and appointments after every login.
-  Future<void> refresh() async {
+  String? _roomListRevision;
+
+  Future<void> refresh({bool onlyIfChanged = false}) async {
     final service = api;
     if (service == null || _disposed) return;
-    final generation = ++_refreshGeneration;
+    final startGeneration = _refreshGeneration;
     final revisions = <String, String>{};
     final owners = <String, String>{};
-    final decisionsByRoom = <String, List<Map<String, dynamic>>>{};
-    final dateRequestsByRoom = <String, List<Map<String, dynamic>>>{};
     final list = await service.listRooms();
+    final revision = list.map((room) => (room['room_id'], room['updated_at'])).join('|');
+    if (_disposed ||
+        (onlyIfChanged && (startGeneration != _refreshGeneration ||
+            revision == _roomListRevision))) return;
+    final generation = ++_refreshGeneration;
     final appointments = await service.request('GET', '/calendar/room-appointments');
     final dates = <String, DateTime>{};
     final ends = <String, DateTime>{};
@@ -229,47 +221,40 @@ class RoomsController extends ChangeNotifier {
       try {
         final detail = await service.getRoom(id);
         owners[id] = (detail['owner_uid'] ?? '').toString();
-        final decisions = await service.request('GET',
-            '/rooms/${Uri.encodeComponent(id)}/decisions');
-        decisionsByRoom[id] = (decisions['decisions'] as List? ?? [])
-            .whereType<Map<String, dynamic>>()
-            .where((item) => item['status'] == 'pending').toList();
-        if (statusByRoom[id] == 'confirmed') {
-          final dateRequests = await service.request('GET',
-              '/rooms/${Uri.encodeComponent(id)}/appointment/date-requests');
-          dateRequestsByRoom[id] = (dateRequests['requests'] as List? ?? [])
-              .whereType<Map<String, dynamic>>()
-              .where((item) => item['status'] == 'pending').toList();
-        }
         final members = <RoomMember>[];
         for (final raw in detail['members'] as List? ?? []) {
           if (raw is! Map) continue;
           final memberId = raw['uid']?.toString() ?? '';
+          final nickname = (raw['nickname'] ?? '').toString().trim();
           members.add(RoomMember(
-            name: memberId == uid ? '나' : '참여자 ${members.length + 1}',
+            name: nickname.isNotEmpty ? nickname : memberId == uid ? '나' : '참여자 ${members.length + 1}',
             isSelf: memberId == uid,
-            displayNumber: memberId == uid ? null : members.length + 1,
+            isOwner: memberId == owners[id],
+            displayNumber: nickname.isEmpty && memberId != uid ? members.length + 1 : null,
             submitted: raw['submitted'] == true,
           ));
         }
-        if (!members.any((m) => m.name == '나')) {
+        if (!members.any((m) => m.isSelf)) {
           members.add(const RoomMember(name: '나', isSelf: true, submitted: false));
         }
         final my = await service.myRoomPreferences(id);
         final myPrefs = my['preferences'];
         if (myPrefs is Map && my['submitted'] == true) {
-          final index = members.indexWhere((m) => m.name == '나');
+          final index = members.indexWhere((m) => m.isSelf);
           members[index] = members[index].copyWith(
             submitted: true, summary: (myPrefs['additional_notes'] ?? '').toString());
         }
         final stops = <CourseStop>[];
         String? recommendationSource;
+        String? recommendedRegion;
         var roomStatus = statusByRoom[id] == 'confirmed'
             ? RoomStatus.confirmed : RoomStatus.collecting;
         try {
           final recommendation = await service.request(
               'GET', '/rooms/${Uri.encodeComponent(id)}/recommendation');
-          if (recommendation['is_stale'] != true) {
+          if (roomStatus == RoomStatus.confirmed || recommendation['is_stale'] != true) {
+            final area = recommendation['meeting_area'];
+            if (area is Map) recommendedRegion = area['name']?.toString();
             final plan = recommendation['plan'];
             if (plan is Map && plan['recommendation_source'] == 'kakao_verified_rule_based') {
               recommendationSource = 'kakao_verified_rule_based';
@@ -297,11 +282,11 @@ class RoomsController extends ChangeNotifier {
         restored.add(PlanRoom(
           id: id,
           title: (detail['title'] ?? '새 약속방').toString(),
-          date: dates[id],
+          date: dates[id] ?? DateTime.tryParse((detail['appointment_day'] ?? '').toString()),
           end: ends[id],
           region: statusByRoom[id] == 'confirmed' && (locations[id]?.isNotEmpty ?? false)
               ? locations[id]!
-              : (myPrefs is Map ? myPrefs['region'] : null)?.toString() ?? '지역 미정',
+              : recommendedRegion ?? '지역 미정',
           inviteCode: (detail['invite_code'] ?? '').toString(),
           members: members,
           capacity: (detail['max_members'] as num?)?.toInt() ?? 8,
@@ -330,8 +315,7 @@ class RoomsController extends ChangeNotifier {
     _roomCreationChanges.removeWhere((_, revision) => revision < generation);
     _revisions..clear()..addAll(revisions);
     _roomOwners..clear()..addAll(owners);
-    _pendingDecisions..clear()..addAll(decisionsByRoom);
-    _pendingDateRequests..clear()..addAll(dateRequestsByRoom);
+    _roomListRevision = revision;
     _rooms..clear()..addAll(restored);
     logRoomCreation('room refresh applied count=${_rooms.length}');
     notifyListeners();
@@ -459,7 +443,7 @@ class RoomsController extends ChangeNotifier {
       'budget': budget,
       'activities': activities,
       'additional_notes': notes,
-    });
+    }, timeout: const Duration(seconds: 180));
     await refresh();
     return result['proposal_created'] == true;
   }
@@ -508,28 +492,6 @@ class RoomsController extends ChangeNotifier {
     await service.request('DELETE',
         '/rooms/${Uri.encodeComponent(roomId)}/members/me');
     await refresh();
-  }
-  Future<void> voteRemote(String roomId, String decisionId, bool approve,
-      {required bool dateRequest}) async {
-    final service = api;
-    if (service == null) throw StateError('API not configured.');
-    final key = '$roomId:$decisionId';
-    if (_voting.contains(key)) return;
-    _voting.add(key);
-    if (!_disposed) notifyListeners();
-    try {
-      final suffix = dateRequest
-          ? '/appointment/date-requests/${Uri.encodeComponent(decisionId)}/vote'
-          : '/decisions/${Uri.encodeComponent(decisionId)}/vote';
-      await service.request('POST',
-          '/rooms/${Uri.encodeComponent(roomId)}$suffix',
-          body: {'approve': approve},
-          timeout: const Duration(seconds: 180));
-      await refresh();
-    } finally {
-      _voting.remove(key);
-      if (!_disposed) notifyListeners();
-    }
   }
   Future<bool> confirmRemote(String roomId) async {
     final service = api;

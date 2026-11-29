@@ -16,12 +16,14 @@ class RoomMember {
     this.summary = '',
     this.isSelf = false,
     this.displayNumber,
+    this.isOwner = false,
   });
   final String name;
   final bool submitted;
   final String summary;
   final bool isSelf;
   final int? displayNumber;
+  final bool isOwner;
 
   RoomMember copyWith({bool? submitted, String? summary}) => RoomMember(
     name: name,
@@ -29,6 +31,7 @@ class RoomMember {
     summary: summary ?? this.summary,
     isSelf: isSelf,
     displayNumber: displayNumber,
+    isOwner: isOwner,
   );
 }
 

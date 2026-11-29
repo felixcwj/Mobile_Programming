@@ -40,18 +40,14 @@ class RoomDetailScreen extends StatelessWidget {
     if (date == null || !context.mounted) return;
     if (controller.online && room.status == RoomStatus.confirmed) {
       try {
-        final proposed = await controller.changeConfirmedDateRemote(
+        await controller.changeConfirmedDateRemote(
           room.id,
           date,
         );
         if (!context.mounted) return;
         showPlanitNotice(
           context,
-          Text(
-            proposed
-                ? l10n(context).dateChangeRequestedTheDateWillChange
-                : l10n(context).confirmedPlanDateChanged,
-          ),
+          Text(l10n(context).confirmedPlanDateChanged),
         );
       } on PlanitApiException catch (e) {
         if (context.mounted)
@@ -148,98 +144,6 @@ class RoomDetailScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _vote(
-    BuildContext context,
-    String decisionId,
-    bool approve, {
-    required bool dateRequest,
-  }) async {
-    try {
-      await controller.voteRemote(
-        roomId,
-        decisionId,
-        approve,
-        dateRequest: dateRequest,
-      );
-      if (!context.mounted) return;
-      showPlanitNotice(
-        context,
-        Text(
-          approve
-              ? l10n(context).approvalSubmitted
-              : l10n(context).changeRequestDeclined,
-        ),
-      );
-    } on PlanitApiException catch (e) {
-      if (context.mounted)
-        showPlanitNotice(context, Text(displayError(context, e)));
-    }
-  }
-
-  Widget _pendingVoteCard(
-    BuildContext context,
-    Map<String, dynamic> item, {
-    required bool dateRequest,
-  }) {
-    final id =
-        (dateRequest ? item['request_id'] : item['decision_id'])?.toString() ??
-        '';
-    final title = dateRequest
-        ? l10n(context).dateChangeRequest(item['date']?.toString() ?? '')
-        : item['change_type'] == 'preference_update'
-        ? l10n(context).requestToChangeMemberPreferences
-        : item['change_type'] == 'meeting_update'
-        ? l10n(context).requestToChangeTheMeetingArea
-        : l10n(context).requestToChangeTheItinerary;
-    final busy = controller.isVoting('${roomId}:$id');
-    final canVote = controller.canVote(item) && !busy && id.isNotEmpty;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-            if (!canVote && !busy)
-              Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Text(l10n(context).alreadyVotedOrWaitingForOtherMembers),
-              ),
-            Row(
-              children: [
-                TextButton(
-                  onPressed: canVote
-                      ? () => _vote(context, id, true, dateRequest: dateRequest)
-                      : null,
-                  child: Text(l10n(context).approve),
-                ),
-                TextButton(
-                  onPressed: canVote
-                      ? () =>
-                            _vote(context, id, false, dateRequest: dateRequest)
-                      : null,
-                  child: Text(l10n(context).decline),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _copyCode(BuildContext context, String code) async {
-    try {
-      await Clipboard.setData(ClipboardData(text: code));
-      if (!context.mounted) return;
-      showPlanitNotice(context, Text(l10n(context).inviteCodeCopied));
-    } catch (_) {
-      if (!context.mounted) return;
-      showPlanitNotice(context, Text(l10n(context).pressAndHoldTheCodeToCopy));
-    }
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -248,7 +152,7 @@ class RoomDetailScreen extends StatelessWidget {
         return const SizedBox.shrink();
       }
       final room = controller.room(roomId);
-      final ownMembers = room.members.where((member) => member.name == '나');
+      final ownMembers = room.members.where((member) => member.isSelf);
       final me = ownMembers.isEmpty ? null : ownMembers.first;
       return RoomPageScaffold(
         title: l10n(context).ourPlan,
@@ -286,7 +190,7 @@ class RoomDetailScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              Wrap(
+              if (controller.canConfirm(roomId)) Wrap(
                 spacing: 8,
                 children: [
                   TextButton.icon(
@@ -380,14 +284,8 @@ class RoomDetailScreen extends StatelessWidget {
                   ),
                 const SizedBox(height: 24),
               ],
-              if (controller.online) ...[
-                for (final request in controller.pendingDateRequests(roomId))
-                  _pendingVoteCard(context, request, dateRequest: true),
-                for (final decision in controller.pendingDecisions(roomId))
-                  _pendingVoteCard(context, decision, dateRequest: false),
-              ],
               if (controller.online &&
-                  room.allSubmitted &&
+                  room.allSubmitted && room.date != null &&
                   room.status != RoomStatus.confirmed)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -495,10 +393,14 @@ class RoomDetailScreen extends StatelessWidget {
         child: Icon(Icons.person_outline_rounded, color: roomBlue, size: 20),
       ),
       const SizedBox(width: 10),
+      if (member.isOwner) ...[
+        const Text('👑', semanticsLabel: 'Host'),
+        const SizedBox(width: 6),
+      ],
       Expanded(
         child: Text(
           switch ((member.isSelf, member.displayNumber)) {
-            (true, _) => l10n(context).me,
+            (true, _) when member.name == '나' => l10n(context).me,
             (false, final number?) => l10n(context).numberedMember(number),
             _ => member.name,
           },

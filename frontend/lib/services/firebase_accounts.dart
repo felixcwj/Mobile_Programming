@@ -64,6 +64,11 @@ class FirebaseAccounts {
     }
   }
 
+  Future<ProfileRepository?> restoreSession() async {
+    final user = await _auth.authStateChanges().first;
+    return user == null ? null : FirebaseProfileRepository(_api);
+  }
+
   Future<void> signOut() => _auth.signOut();
 }
 

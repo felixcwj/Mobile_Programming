@@ -5,6 +5,7 @@ import '../models/calendar_event.dart';
 import '../models/plan_room.dart';
 import '../services/calendar_controller.dart';
 import '../widgets/planit_mascot.dart';
+import '../widgets/planit_loading.dart';
 import 'calendar/event_editor_sheet.dart';
 import 'profile/profile_widgets.dart';
 
@@ -23,9 +24,7 @@ class HomePlanTask {
         continue;
       }
       // Upcoming rooms stay visible in To-do after preference submission.
-      final canReview = room.status == RoomStatus.recommended &&
-          room.allSubmitted &&
-          room.course.isNotEmpty;
+      final canReview = room.course.isNotEmpty;
       tasks.add(HomePlanTask(room: room, reviewCourse: canReview));
     }
     tasks.sort((a, b) {
@@ -46,6 +45,7 @@ class HomeDashboard extends StatelessWidget {
     required this.onOpenTask,
     required this.onCreatePlan,
     required this.onChooseDday,
+    this.loadingTasks = false,
   });
 
   final CalendarController controller;
@@ -54,6 +54,7 @@ class HomeDashboard extends StatelessWidget {
   final ValueChanged<HomePlanTask> onOpenTask;
   final VoidCallback onCreatePlan;
   final VoidCallback onChooseDday;
+  final bool loadingTasks;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -126,7 +127,14 @@ class HomeDashboard extends StatelessWidget {
                     side: const BorderSide(color: Color(0xFFDDECF5)),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: tasks.isEmpty
+                  child: loadingTasks
+                      ? Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Center(child: PlanitLoading(
+                            message: Localizations.localeOf(context).languageCode == 'ko' ? '로딩중...' : 'Loading...',
+                          )),
+                        )
+                      : tasks.isEmpty
                       ? Padding(
                           padding: EdgeInsets.all(18),
                           child: Row(
@@ -500,7 +508,9 @@ class _TaskTile extends StatelessWidget {
               children: [
                 Text(
                   task.reviewCourse
-                      ? l10n(context).viewSuggestedItinerary
+                      ? (task.room.status == RoomStatus.confirmed
+                          ? l10n(context).viewConfirmedItinerary
+                          : l10n(context).viewSuggestedItinerary)
                       : task.room.status == RoomStatus.confirmed
                           ? displayLabel(context, task.room.status.label)
                           : task.room.members.any((m) => m.isSelf && m.submitted)

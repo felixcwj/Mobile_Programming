@@ -1,3 +1,4 @@
+import '../widgets/planit_loading.dart';
 import 'package:flutter/material.dart';
 import '../l10n/planit_l10n.dart';
 
@@ -23,6 +24,43 @@ class _LoginScreenState extends State<LoginScreen> {
   final passwordController = TextEditingController();
   bool isPasswordVisible = false;
   bool _loggingIn = false;
+  bool _restoring = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.accounts != null) {
+      _restoring = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _restore());
+    }
+  }
+
+  Future<void> _restore() async {
+    final accounts = widget.accounts;
+    if (!mounted || accounts == null) return;
+    try {
+      final repository = await accounts.restoreSession();
+      if (repository == null) return;
+      final profile = await repository.load();
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => HomeScreen(
+            loginId: profile.loginId,
+            profileRepository: repository,
+            accounts: accounts,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        showPlanitNotice(context, Text(l10n(context).couldNotLoadServerDataPleaseTry));
+      }
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -110,7 +148,13 @@ class _LoginScreenState extends State<LoginScreen> {
       );
 
   @override
-  Widget build(BuildContext context) => Theme(
+  Widget build(BuildContext context) => _restoring
+      ? Scaffold(
+          body: Center(
+            child: PlanitLoading(message: Localizations.localeOf(context).languageCode == 'ko' ? '로딩중...' : 'Loading...'),
+          ),
+        )
+      : Theme(
     data: profileTheme(context).copyWith(
       textSelectionTheme: const TextSelectionThemeData(
         cursorColor: profileBlue,

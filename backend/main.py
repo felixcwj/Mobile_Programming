@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field, EmailStr, model_validator
 from datetime import date
 from google.api_core.exceptions import GoogleAPICallError
 import asyncio
+from uuid import uuid4
 
 load_dotenv()
 
@@ -398,7 +399,7 @@ def logout(user: Annotated[dict, Depends(current_user)]):
 
 # -------------------- Home / appointment rooms --------------------
 
-from datetime import date, time
+from datetime import date, time, timedelta
 from google.api_core.exceptions import GoogleAPICallError
 from room_rules import generate_invite_code, get_room_max_members, MAX_ROOM_MEMBERS
 
@@ -425,7 +426,7 @@ class JoinRoomRequest(BaseModel):
 class RoomPreferenceRequest(BaseModel):
     budget: int = Field(ge=0, le=100000000, description="1인 예산(원)")
     region: str = Field(min_length=1, max_length=100)
-    available_date: date
+    available_date: date | None = None
     start_time: time
     end_time: time
     activities: list[str] = Field(min_length=1, max_length=10)
@@ -458,6 +459,7 @@ def _room_data(snap):
         "max_members": get_room_max_members(data),
         "invite_code": data.get("invite_code"),
         "created_at": data.get("created_at"),
+        "updated_at": data.get("updated_at"),
     }
 
 
@@ -522,9 +524,21 @@ def get_room(room_id: str, user: Annotated[dict, Depends(current_user)]):
     # Show whether each member has completed the conditions input.
     prefs = db.collection("rooms").document(room_id).collection("preferences")
     submitted = {doc.id for doc in prefs.stream()}
-    result["members"] = [{"uid": uid, "submitted": uid in submitted} for uid in result["member_uids"]]
+    users = db.collection("users")
+    member_ids = result["member_uids"]
+    profiles = {doc.id: doc.to_dict() or {} for doc in db.get_all(
+        [users.document(uid) for uid in member_ids]
+    )}
+    result["members"] = [
+        {"uid": uid, "submitted": uid in submitted, "nickname": profiles.get(uid, {}).get("nickname")}
+        for uid in member_ids
+    ]
     # Explicit current-user state lets Flutter skip the form on re-entry.
     result["my_preferences_submitted"] = user["uid"] in submitted
+    schedule_data = snap.to_dict() or {}
+    owner = result["owner_uid"]
+    owner_pref = prefs.document(owner).get().to_dict() or {} if owner in submitted else {}
+    result["appointment_day"] = _room_day(schedule_data, owner_pref)
     return result
 
 
@@ -581,39 +595,43 @@ async def save_preferences(
     user: Annotated[dict, Depends(current_user)],
     regenerate: bool = Query(default=True, description="입력 변경 후 AI 코스 자동 재생성"),
 ):
-    room = _member_room(room_id, user["uid"]).to_dict() or {}
-    # Reject unsupported locations even if the client skips live validation.
+    uid = user["uid"]
+    snapshot = await asyncio.to_thread(_member_room, room_id, uid)
     region = await _require_supported_region(body.region)
-    ref = db.collection("rooms").document(room_id).collection("preferences").document(user["uid"])
-    previous = ref.get()
-    pref = {
-        "uid": user["uid"],
-        "budget": body.budget,
-        "region": region["name"],
-        "available_date": body.available_date.isoformat(),
-        "start_time": body.start_time.isoformat(timespec="minutes"),
-        "end_time": body.end_time.isoformat(timespec="minutes"),
-        "activities": body.activities,
-        "additional_notes": body.additional_notes,
-        "updated_at": datetime.now(timezone.utc),
-    }
-    meaningful_keys = ("budget", "region", "available_date", "start_time", "end_time", "activities", "additional_notes")
-    old = previous.to_dict() or {}
-    changed = not previous.exists or any(old.get(k, "" if k == "additional_notes" else None) != pref[k] for k in meaningful_keys)
-    # A member can submit initial preferences, but only the owner can edit immediately.
-    # Member edits become unanimous-vote proposals; the existing preferences remain active.
-    if changed and previous.exists and room.get("owner_uid") != user["uid"]:
-        proposal_ref = db.collection("rooms").document(room_id).collection("shared_decisions").document()
-        proposal = _new_change_proposal(
-            proposal_ref.id, room, user["uid"], "preference_update",
-            {"proposed_preferences": pref, "base_preference_revision": _pref_revision(old)},
+    ref = snapshot.reference.collection("preferences").document(uid)
+
+    @firestore.transactional
+    def persist(transaction):
+        live = snapshot.reference.get(transaction=transaction).to_dict() or {}
+        if uid not in live.get("member_uids", []):
+            raise HTTPException(403, "현재 참여자만 조건을 저장할 수 있습니다.")
+        if live.get("confirmed_appointment"):
+            raise HTTPException(409, "확정된 약속의 조건은 수정할 수 없습니다.")
+        previous = ref.get(transaction=transaction)
+        owner_pref = previous if uid == live.get("owner_uid") else (
+            snapshot.reference.collection("preferences").document(live["owner_uid"]).get(transaction=transaction)
         )
-        proposal_ref.create(proposal)
-        return {"room_id": room_id, "changed": False, "proposal_created": True,
-                "decision": proposal, "recommendation_status": "awaiting_votes",
-                "message": "조건 수정안을 제출했습니다. 전원 동의 후 반영됩니다."}
-    if changed:
-        ref.set(pref)
+        day = _room_day(live, owner_pref.to_dict() or {})
+        if not day:
+            raise HTTPException(409, "방장이 약속 날짜를 먼저 설정해야 합니다.")
+        pref = {
+            "uid": uid,
+            "budget": body.budget,
+            "region": region["name"],
+            "available_date": day,
+            "start_time": body.start_time.isoformat(timespec="minutes"),
+            "end_time": body.end_time.isoformat(timespec="minutes"),
+            "activities": body.activities,
+            "additional_notes": body.additional_notes,
+        }
+        old = previous.to_dict() or {}
+        changed = not previous.exists or any(old.get(k) != v for k, v in pref.items())
+        if changed:
+            transaction.set(ref, {**pref, "updated_at": firestore.SERVER_TIMESTAMP})
+            transaction.update(snapshot.reference, {"updated_at": firestore.SERVER_TIMESTAMP})
+        return changed
+
+    changed = await asyncio.to_thread(persist, db.transaction())
     result = {"message": "약속 조건을 저장했습니다.", "room_id": room_id, "changed": changed}
     if changed and regenerate:
         try:
@@ -973,39 +991,31 @@ def _collect_constraints(room_id: str, uid: str) -> dict:
     if not members:
         raise HTTPException(409, '참여자가 없는 방입니다.')
     prefs = [entries[member] for member in members]
-    # Once a shared appointment is confirmed, its approved date takes precedence
-    # over the original availability answers. Never rewrite members' answers.
-    confirmed = room.get('confirmed_appointment') or {}
-    confirmed_date = confirmed.get('date')
-    dates = {pref.get('available_date') for pref in prefs}
-    if not confirmed_date and (len(dates) != 1 or None in dates):
-        raise HTTPException(409, '참여자의 가능한 날짜가 서로 다릅니다.')
+    owner_pref = entries.get(room.get('owner_uid'), {})
+    selected_date = _room_day(room, owner_pref)
+    if not selected_date:
+        raise HTTPException(409, '방장이 약속 날짜를 먼저 설정해야 합니다.')
     try:
-        start = max(clock_time.fromisoformat(pref['start_time']) for pref in prefs)
-        end = min(clock_time.fromisoformat(pref['end_time']) for pref in prefs)
+        starts = [clock_time.fromisoformat(pref['start_time']) for pref in prefs]
+        ends = [clock_time.fromisoformat(pref['end_time']) for pref in prefs]
+        start, end = max(starts), min(ends)
+        if start >= end:
+            start, end = min(starts), max(ends)
         budget = min(int(pref['budget']) for pref in prefs)
-        selected_date = date.fromisoformat(str(confirmed_date or next(iter(dates))))
     except (ValueError, KeyError, TypeError):
         raise HTTPException(409, '저장된 약속 조건 형식에 오류가 있습니다.')
-    if start >= end:
-        raise HTTPException(409, '참여자들이 공통으로 가능한 시간대가 없습니다.')
-    mode = room.get('meeting_mode', 'middle')
-    if mode not in ('middle', 'fixed'):
-        mode = 'middle'
-    meeting_region = (room.get('meeting_region') or '').strip()
-    if mode == 'fixed' and not meeting_region:
-        raise HTTPException(409, '고정 만남 지역이 설정되지 않았습니다.')
     conditions = {
-        'date': selected_date.isoformat(),
+        'date': selected_date,
         'start_time': start.strftime('%H:%M'),
         'end_time': end.strftime('%H:%M'),
         'budget_per_person': budget,
         'member_count': len(members),
-        'meeting_mode': mode,
-        'meeting_region': meeting_region if mode == 'fixed' else None,
+        'meeting_mode': 'middle',
+        'meeting_region': None,
         'preferences': [
             {'region': p['region'], 'activities': p['activities'], 'budget': p['budget'],
-             'additional_notes': p.get('additional_notes', '')}
+             'additional_notes': p.get('additional_notes', ''),
+             'start_time': p['start_time'], 'end_time': p['end_time']}
             for p in prefs
         ],
     }
@@ -1035,23 +1045,29 @@ def _collect_constraints(room_id: str, uid: str) -> dict:
     return conditions
 
 
+def _room_day(room: dict, owner_preference: dict) -> str | None:
+    confirmed_day = (room.get('confirmed_appointment') or {}).get('date')
+    if confirmed_day:
+        return str(confirmed_day)
+    schedule = room.get('room_schedule')
+    if schedule is not None:
+        starts_at = schedule.get('starts_at')
+        return starts_at.astimezone(timezone(timedelta(hours=9))).date().isoformat() if starts_at else None
+    return owner_preference.get('available_date')
+
+
 def _conditions_revision(room: dict, prefs: list[dict], shared_decisions: list[dict] | None = None, personalization: list[dict] | None = None) -> str:
-    confirmed = room.get('confirmed_appointment') or {}
-    possible_dates = {str(p.get('available_date')) for p in prefs if p.get('available_date')}
-    # Confirming the already-proposed date does not change the course inputs.
-    # A later genuinely changed date does invalidate the old recommendation.
-    effective_date = confirmed.get('date') or (next(iter(possible_dates)) if len(possible_dates) == 1 else None)
+    owner_pref = next((p for p in prefs if p.get('uid') == room.get('owner_uid')), {})
+    effective_date = _room_day(room, owner_pref)
     source = {
         'members': sorted(room.get('member_uids', [])),
-        'meeting_mode': room.get('meeting_mode', 'middle'),
-        'meeting_region': room.get('meeting_region', ''),
         'shared_decisions': shared_decisions or [],
         'member_personalization': personalization or [],
         'appointment_additional_notes': (room.get('confirmed_appointment') or {}).get('additional_notes', ''),
         'effective_date': effective_date,
         'prefs': sorted([
             {k: p.get(k) for k in ('uid', 'budget', 'region',
-                                   'available_date', 'start_time', 'end_time', 'activities', 'additional_notes')}
+                                   'start_time', 'end_time', 'activities', 'additional_notes')}
             for p in prefs
         ], key=lambda p: p['uid'] or ''),
     }
@@ -1422,6 +1438,7 @@ async def _openrouter_course(conditions: dict, candidates: list[dict], *, includ
         '개인 선호보다 우선하며, 승인된 활동을 반드시 일정에 포함하세요. '
         'preferences.additional_notes, shared_decisions.additional_notes, appointment_additional_notes는 자유 서술 요구사항입니다. '
         '이 문구까지 고려해 일정과 장소를 추천하되, 안전성·공통 가능 시간·예산·실제 장소 후보 제약과 충돌하면 그 제약을 우선하세요. '
+        '참여자별 start_time과 end_time이 다르면 각 장소의 시간에 참여 가능한 인원이 있도록 구성하세요. '
         'member_personalization은 참여자가 입력한 선택적 선호입니다. 실내외 활동, 음주, 교통 이동 제약을 추천에 참고하세요. '
         'MBTI만으로 성격을 단정하지 말고, 예산·공통 날짜·명시적 약속 조건보다 낮은 우선순위로 적용하세요. '
         'replace 결정은 from_activity를 제외하고 to_activity로 바꿉니다. '
@@ -1820,14 +1837,64 @@ async def _localize_recommendation(room_id: str, result: dict, language: str) ->
     return _overlay_english_text(result, translated)
 
 
+_active_recommendations: set[str] = set()
+_MAX_ACTIVE_RECOMMENDATIONS = 3
+
+
 async def _regenerate_room(room_id: str, uid: str) -> dict:
-    conditions = _collect_constraints(room_id, uid)
+    room_snap = await asyncio.to_thread(_member_room, room_id, uid)
+    if (room_snap.to_dict() or {}).get('confirmed_appointment'):
+        raise HTTPException(409, '이미 확정된 약속입니다.')
+    if room_id in _active_recommendations or len(_active_recommendations) >= _MAX_ACTIVE_RECOMMENDATIONS:
+        raise HTTPException(429, '추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.')
+    _active_recommendations.add(room_id)
+    lease_ref = room_snap.reference.collection('recommendations').document('generation')
+    lease_id = uuid4().hex
+
+    @firestore.transactional
+    def acquire(transaction):
+        lease = lease_ref.get(transaction=transaction).to_dict() or {}
+        now = datetime.now(timezone.utc)
+        if lease.get('expires_at', now) > now:
+            raise HTTPException(429, '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.')
+        transaction.set(lease_ref, {'id': lease_id, 'expires_at': now + timedelta(minutes=4)})
+
+    @firestore.transactional
+    def release(transaction):
+        lease = lease_ref.get(transaction=transaction).to_dict() or {}
+        if lease.get('id') == lease_id:
+            transaction.delete(lease_ref)
+
+    acquired = False
+    try:
+        await asyncio.to_thread(acquire, db.transaction())
+        acquired = True
+        return await asyncio.wait_for(
+            _generate_room_course(room_id, uid, room_snap, lease_ref, lease_id),
+            timeout=165,
+        )
+    except TimeoutError:
+        raise HTTPException(504, '추천 생성 시간이 초과되었습니다.')
+    except GoogleAPICallError:
+        raise HTTPException(503, '추천 서버가 일시적으로 응답하지 않습니다.')
+    finally:
+        try:
+            if acquired:
+                await asyncio.to_thread(release, db.transaction())
+        except GoogleAPICallError:
+            pass
+        finally:
+            _active_recommendations.discard(room_id)
+
+
+async def _generate_room_course(room_id: str, uid: str, room_snap, lease_ref, lease_id: str) -> dict:
+    conditions = await asyncio.to_thread(_collect_constraints, room_id, uid)
     conditions['meeting_area'] = await _select_meeting_area(conditions)
     candidates = await _candidate_places(conditions)
     plan = await _openrouter_course(conditions, candidates)
 
     # Do not overwrite with stale AI results if preferences changed meanwhile.
-    latest = _collect_constraints(room_id, uid)
+    latest = await asyncio.to_thread(_collect_constraints, room_id, uid)
     if latest['source_revision'] != conditions['source_revision']:
         raise HTTPException(409, 'AI 추천 생성 중 조건이 변경되었습니다. 다시 실행해 주세요.')
     result = {
@@ -1843,7 +1910,18 @@ async def _regenerate_room(room_id: str, uid: str) -> dict:
         'plan': plan,
     }
     try:
-        db.collection('rooms').document(room_id).collection('recommendations').document('latest').set(result)
+        room_ref = room_snap.reference
+
+        @firestore.transactional
+        def publish(transaction):
+            live = room_ref.get(transaction=transaction)
+            lease = lease_ref.get(transaction=transaction).to_dict() or {}
+            if not live.exists or live.update_time != room_snap.update_time or lease.get('id') != lease_id:
+                raise HTTPException(409, '추천 생성 중 약속이 변경되었습니다. 다시 시도해 주세요.')
+            transaction.set(room_ref.collection('recommendations').document('latest'), result)
+            transaction.update(room_ref, {'updated_at': firestore.SERVER_TIMESTAMP})
+
+        await asyncio.to_thread(publish, db.transaction())
     except GoogleAPICallError:
         raise HTTPException(503, 'Firebase에 추천 결과를 저장하지 못했습니다.')
     return result
@@ -1865,16 +1943,25 @@ async def get_recommendation(
     lang: str | None = Query(default=None, description='ko or en'),
     accept_language: str | None = Header(default=None, alias='Accept-Language'),
 ):
-    _member_room(room_id, user['uid'])
+    room_snap = await asyncio.to_thread(_member_room, room_id, user['uid'])
+    room = room_snap.to_dict() or {}
+    confirmed = room.get('confirmed_appointment') or {}
+    if confirmed.get('course'):
+        return {'room_id': room_id, 'is_stale': False, 'plan': {
+            'date': confirmed.get('date'), 'stops': confirmed['course'],
+        }}
     try:
-        snap = db.collection('rooms').document(room_id).collection('recommendations').document('latest').get()
+        snap = await asyncio.to_thread(room_snap.reference.collection('recommendations').document('latest').get)
     except GoogleAPICallError:
         raise HTTPException(503, '추천 결과 조회에 실패했습니다.')
     if not snap.exists:
         raise HTTPException(404, '아직 추천 코스가 없습니다.')
     result = snap.to_dict() or {}
+    if confirmed and (result.get('plan') or {}).get('stops'):
+        result['is_stale'] = False
+        return result
     try:
-        current = _collect_constraints(room_id, user['uid'])
+        current = await asyncio.to_thread(_collect_constraints, room_id, user['uid'])
         result['is_stale'] = result.get('source_revision') != current['source_revision']
         room = _member_room(room_id, user['uid']).to_dict() or {}
         confirmed = room.get('confirmed_appointment') or {}
@@ -1908,39 +1995,8 @@ async def change_meeting_setting(
     user: Annotated[dict, Depends(current_user)],
     regenerate: bool = Query(default=True),
 ):
-    snapshot = _member_room(room_id, user['uid'])
-    if body.mode == 'fixed':
-        await _require_supported_region(body.region)
-    room = snapshot.to_dict() or {}
-    changed = room.get('meeting_mode', 'middle') != body.mode or (
-        (room.get('meeting_region') or None) != (body.region if body.mode == 'fixed' else None)
-    )
-    if changed and room.get('owner_uid') != user['uid']:
-        ref = snapshot.reference.collection('shared_decisions').document()
-        proposal = _new_change_proposal(ref.id, room, user['uid'], 'meeting_update',
-                                        {'meeting_mode': body.mode, 'meeting_region': body.region if body.mode == 'fixed' else None,
-                                         'base_meeting_mode': room.get('meeting_mode', 'middle'),
-                                         'base_meeting_region': room.get('meeting_region')})
-        ref.create(proposal)
-        return {'room_id': room_id, 'changed': False, 'proposal_created': True,
-                'decision': proposal, 'recommendation_status': 'awaiting_votes'}
-    if changed:
-        snapshot.reference.update({
-            'meeting_mode': body.mode,
-            'meeting_region': body.region if body.mode == 'fixed' else None,
-            'updated_at': datetime.now(timezone.utc),
-        })
-    result = {'room_id': room_id, 'mode': body.mode, 'region': body.region, 'changed': changed}
-    if changed and regenerate:
-        try:
-            result['recommendation'] = await _regenerate_room(room_id, user['uid'])
-            result['recommendation_status'] = 'updated'
-        except HTTPException as exc:
-            result['recommendation_status'] = 'pending' if exc.status_code == 409 else 'failed'
-            result['recommendation_error'] = exc.detail
-    elif changed:
-        result['recommendation_status'] = 'stale'
-    return result
+    _member_room(room_id, user['uid'])
+    raise HTTPException(410, '만남 지역은 참여자 조건을 모아 추천에서 결정합니다.')
 
 
 # -------------------- Room-wide decisions (instant / unanimous approval) --------------------
@@ -2009,28 +2065,7 @@ async def propose_room_decision(
     user: Annotated[dict, Depends(current_user)],
 ):
     room = _member_room(room_id, user['uid'])
-    members = room.to_dict().get('member_uids', [])
-    if not members:
-        raise HTTPException(409, '참여자가 없는 방입니다.')
-    ref = room.reference.collection('shared_decisions').document()
-    now = datetime.now(timezone.utc)
-    approved = room.to_dict().get('owner_uid') == user['uid']
-    decision = _new_change_proposal(
-        ref.id, room.to_dict() or {}, user['uid'], body.change_type,
-        {'from_activity': body.from_activity, 'to_activity': body.to_activity,
-         'additional_notes': body.additional_notes},
-    )
-    if approved:
-        decision.update({'mode': 'instant', 'approved_at': now, 'status': 'approved'})
-    try:
-        ref.create(decision)
-    except GoogleAPICallError:
-        raise HTTPException(503, '변경 제안 저장에 실패했습니다.')
-    result = {'room_id': room_id, 'decision': decision}
-    if approved:
-        return await _refresh_after_decision(room_id, user['uid'], result)
-    result['recommendation_status'] = 'awaiting_votes'
-    return result
+    raise HTTPException(410, '참여자 변경 요청은 종료되었습니다.')
 
 
 @firestore.transactional
@@ -2085,19 +2120,8 @@ async def vote_room_decision(
     room_id: str, decision_id: str, body: DecisionVoteRequest,
     user: Annotated[dict, Depends(current_user)],
 ):
-    room_ref = db.collection('rooms').document(room_id)
-    decision_ref = room_ref.collection('shared_decisions').document(decision_id)
-    try:
-        decision = _cast_decision_vote(db.transaction(), room_ref, decision_ref,
-                                       user['uid'], body.approve)
-    except GoogleAPICallError:
-        raise HTTPException(503, '동의 처리에 실패했습니다.')
-    result = {'room_id': room_id, 'decision': decision}
-    if decision['status'] == 'approved':
-        return await _refresh_after_decision(room_id, user['uid'], result)
-    result['recommendation_status'] = ('rejected' if decision['status'] == 'rejected'
-                                       else 'awaiting_votes')
-    return result
+    _member_room(room_id, user['uid'])
+    raise HTTPException(410, '변경 요청 투표는 종료되었습니다.')
 
 
 @app.get('/rooms/{room_id}/decisions', tags=['Decisions'])

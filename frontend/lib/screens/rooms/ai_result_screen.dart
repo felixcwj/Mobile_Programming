@@ -87,8 +87,6 @@ class AiResultScreen extends StatelessWidget {
       return RoomPageScaffold(
         title: confirmed
             ? l10n(context).confirmedItinerary
-            : room.recommendationSource == 'kakao_verified_rule_based'
-            ? l10n(context).automaticSuggestionsFromVerifiedPlaces
             : l10n(context).aiRecommendations,
         child: PlanitLoadingOverlay(
           loading: controller.isConfirming(roomId),
@@ -139,16 +137,6 @@ class AiResultScreen extends StatelessWidget {
                         style: TextStyle(color: roomMuted, height: 1.7),
                       ),
                     ],
-                  ),
-                ),
-              if (room.recommendationSource == 'kakao_verified_rule_based')
-                Padding(
-                  padding: EdgeInsets.only(bottom: 16),
-                  child: RoomPanel(
-                    child: Text(
-                      l10n(context).thisPracticeItineraryUsesKakaoMapSearch,
-                      style: TextStyle(color: roomMuted, height: 1.6),
-                    ),
                   ),
                 ),
               const SizedBox(height: 20),
