@@ -1,5 +1,16 @@
 # Plan It — Flutter 프론트엔드 연동 가이드
 
+> **2026-11-29 / `main-1129` (`795148e`) 수정분 우선 적용:** 아래 2026-11-07 기록은 과거 통합 브랜치의 설명이며 변경 요청·전원 동의·자동 AI 재추천 문구는 더 이상 현재 계약이 아닙니다.
+>
+> - 방 참여자의 개인 조건 `POST /rooms/{room_id}/preferences`는 **방장/팀원 모두 즉시 저장**하며 투표·동의 없이 `recommendation_status: stale/unchanged`만 반환합니다. 해당 호출 자체에서 AI 코스를 생성하지 않습니다.
+> - 코스 생성은 **방장만** `POST /rooms/{room_id}/recommend`를 명시적으로 호출할 수 있습니다(팀원은 403). 전원이 조건을 제출해도 자동 생성하거나 화면을 이동하지 않습니다.
+> - 추천/확정 코스 조회는 방장과 팀원 모두 `GET /rooms/{room_id}/recommendation`으로 합니다. 결과는 방별 하나이며 각 사용자마다 새 코스를 생성하지 않습니다.
+> - `GET /rooms/{room_id}`는 `members[].nickname`, `members[].role` (`owner/member`) 및 동일 방 전체에 공통인 `room_identity` (`subtitle`, `subtitle_en`, `keywords`, `keywords_en`)를 포함합니다. 부제는 `users/{uid}.preferences`의 실내/실외 취향을 집계하고 방별 활동을 키워드로 사용하며 민감한 개인 필드는 포함하지 않습니다.
+> - 방장은 `POST /rooms/{room_id}/appointment/reopen` 본문 `{"version": 현재_확정_버전}`으로 확정 상태를 해제하고 개인 조건 편집을 다시 열 수 있습니다. 이때 모든 참여자 캘린더의 확정 일정이 해제되며 이전 확정본은 `confirmation_history`에 보관됩니다.
+> - 기존 `/rooms/{room_id}/schedule`은 방장만 설정하고, 팀원은 날짜를 직접 수정할 수 없습니다. 본인의 시간·예산·지역은 각자 설정할 수 있습니다.
+> - 홈/방 화면은 `rooms[].updated_at` 기준 8초 폴링(+주기적 전체 재조회)으로 변경을 표시합니다. 배포 후 실제 다중 기기 테스트가 필요합니다.
+
+
 > 기준: `feature/backend-integration` 브랜치, 2026-11-07. **개발용 API 계약서**입니다. 실제 Firebase·AI·카카오 API 및 실기기 연동 검증 전이며 `main`에 아직 병합하지 않았습니다.
 
 ## 0. 가장 먼저 읽어주세요
@@ -129,12 +140,11 @@ Content-Type: application/json
   "start_time": "12:00",
   "end_time": "17:00",
   "activities": ["카페", "전시"],
-  "departure_location": "사당역",
   "additional_notes": "조용한 곳 선호, 비건 메뉴가 있는 식당, 계단이 적은 동선"
 }
 ```
 
-`POST /rooms/{room_id}/preferences`는 **최초 입력 시 참가자 누구나 즉시 저장**합니다. 이후 **방장이 자기 조건을 수정하면 즉시 반영**, 일반 참여자가 자기 조건을 수정하면 `proposal_created: true`, `decision.status: pending`을 반환하고 기존 조건은 유지됩니다. 이 제안은 `POST /rooms/{room_id}/decisions/{decision_id}/vote`에서 **전원 찬성한 후** 반영됩니다. 거절 1표면 반영되지 않습니다. 실제 조건 반영 후 기본적으로 `?regenerate=true`이면 AI 추천을 시도합니다. 참가자들이 조건을 모두 제출하지 않았거나 공통 날짜·시간이 맞지 않으면 `recommendation_status: "pending"`과 설명이 돌아올 수 있습니다. **조건 저장 성공과 추천 생성 성공은 별개**입니다. 예산은 **1인 기준 원화 정수**입니다.
+`POST /rooms/{room_id}/preferences`는 방장과 팀원이 **자신의 조건을 자유롭게 저장/수정**하는 API이며 다른 사용자의 동의가 필요하지 않습니다. 응답의 `recommendation_status`는 `stale`(저장으로 기존 코스 갱신 필요) 또는 `unchanged`(변경 없음)입니다. 이 호출은 **자동 AI 추천을 실행하지 않습니다.** 코스 생성은 모든 현재 참여자가 조건을 제출한 후 방장이 `POST /rooms/{room_id}/recommend`를 눌렀을 때만 수행합니다. 예산은 **1인 기준 원화 정수**입니다.
 
 변경안 예시:
 

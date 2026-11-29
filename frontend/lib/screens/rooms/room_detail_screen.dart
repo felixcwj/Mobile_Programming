@@ -194,9 +194,24 @@ class RoomDetailScreen extends StatelessWidget {
                   color: roomInk,
                 ),
               ),
+              if (room.subtitle.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  korean ? room.subtitle : room.subtitleEn,
+                  style: const TextStyle(color: roomMuted, fontSize: 14),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: (korean ? room.keywords : room.keywordsEn)
+                      .map((tag) => Chip(label: Text('#$tag'), visualDensity: VisualDensity.compact))
+                      .toList(),
+                ),
+              ],
               const SizedBox(height: 10),
               Text(
-                '${roomDate(room.date, context: context)} · ${room.region == '지역 미정' ? l10n(context).areaUndecided : room.region}',
+                roomDate(room.date, context: context),
                 style: const TextStyle(
                   color: roomMuted,
                   fontSize: 13,
@@ -286,7 +301,9 @@ class RoomDetailScreen extends StatelessWidget {
                         ? (korean ? '방장이 약속 날짜를 설정하면 조건을 입력할 수 있어요.' : 'Waiting for the host to set the date.')
                         : !room.allSubmitted
                             ? (korean ? '다른 참여자의 조건 입력을 기다리고 있어요.' : 'Waiting for all participants to submit their preferences.')
-                            : (korean ? '아래 버튼에서 추천을 생성할 수 있어요.' : 'Use the button below to generate an itinerary.')),
+                            : controller.canGenerate(roomId)
+                                ? (korean ? '아래 버튼에서 코스를 생성할 수 있어요.' : 'Generate an itinerary using the button below.')
+                                : (korean ? '방장이 코스를 생성하면 여기서 함께 볼 수 있어요.' : 'The itinerary will appear here when the host creates it.')),
               if (me != null) ...[
                 if (controller.online)
                   Padding(
@@ -321,7 +338,7 @@ class RoomDetailScreen extends StatelessWidget {
                   ),
                 const SizedBox(height: 24),
               ],
-              if (controller.online &&
+              if (controller.online && controller.canGenerate(roomId) &&
                   room.allSubmitted && room.date != null &&
                   room.status != RoomStatus.confirmed)
                 Padding(
@@ -386,6 +403,44 @@ class RoomDetailScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              if (controller.online && controller.canConfirm(roomId) &&
+                  room.status == RoomStatus.confirmed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.edit_calendar_outlined),
+                    label: Text(korean ? '확정 취소하고 코스 수정하기' : 'Reopen itinerary for editing'),
+                    onPressed: () async {
+                      final accepted = await showDialog<bool>(
+                        context: context,
+                        builder: (dialogContext) => AlertDialog(
+                          title: Text(korean ? '코스를 다시 수정할까요?' : 'Reopen this itinerary?'),
+                          content: Text(korean
+                              ? '확정 상태가 해제되어 캘린더의 확정 일정이 사라지고, 참여자들이 개인 조건을 다시 수정할 수 있어요.'
+                              : 'The confirmation is removed from calendars. Members can edit their preferences again.'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dialogContext, false),
+                              child: Text(l10n(context).cancel),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(dialogContext, true),
+                              child: Text(korean ? '수정하기' : 'Reopen'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (accepted != true || !context.mounted) return;
+                      try {
+                        await controller.reopenRemote(roomId);
+                      } on PlanitApiException catch (error) {
+                        if (context.mounted) {
+                          showPlanitNotice(context, Text(displayError(context, error)));
+                        }
+                      }
+                    },
+                  ),
+                ),
               if (room.course.isNotEmpty) ...[
                 const SizedBox(height: 24),
                 RoomAction(
@@ -436,11 +491,15 @@ class RoomDetailScreen extends StatelessWidget {
       ],
       Expanded(
         child: Text(
-          switch ((member.isSelf, member.displayNumber)) {
-            (true, _) when member.name == '나' => l10n(context).me,
-            (false, final number?) => l10n(context).numberedMember(number),
-            _ => member.name,
-          },
+          controller.online
+              ? '${member.name} (${member.isOwner
+                  ? (Localizations.localeOf(context).languageCode == 'ko' ? '방장' : 'Host')
+                  : (Localizations.localeOf(context).languageCode == 'ko' ? '팀원' : 'Member')})'
+              : switch ((member.isSelf, member.displayNumber)) {
+                  (true, _) when member.name == '나' => l10n(context).me,
+                  (false, final number?) => l10n(context).numberedMember(number),
+                  _ => member.name,
+                },
           style: const TextStyle(
             color: roomInk,
             fontSize: 14,

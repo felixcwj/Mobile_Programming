@@ -404,6 +404,7 @@ def logout(user: Annotated[dict, Depends(current_user)]):
 from datetime import date, time, timedelta
 from google.api_core.exceptions import GoogleAPICallError
 from room_rules import generate_invite_code, get_room_max_members, MAX_ROOM_MEMBERS
+from room_identity import build_room_identity
 
 
 class CreateRoomRequest(BaseModel):
@@ -525,16 +526,32 @@ def get_room(room_id: str, user: Annotated[dict, Depends(current_user)]):
     result = _room_data(snap)
     # Show whether each member has completed the conditions input.
     prefs = db.collection("rooms").document(room_id).collection("preferences")
-    submitted = {doc.id for doc in prefs.stream()}
+    room_preferences = {doc.id: (doc.to_dict() or {}) for doc in prefs.stream()}
+    submitted = set(room_preferences)
     users = db.collection("users")
     member_ids = result["member_uids"]
     profiles = {doc.id: doc.to_dict() or {} for doc in db.get_all(
         [users.document(uid) for uid in member_ids]
     )}
+    def nickname_for(uid):
+        saved_name = str(profiles.get(uid, {}).get("nickname") or "").strip()
+        if saved_name:
+            return saved_name
+        # Legacy users may have no users/{uid} profile yet; Firebase Auth is
+        # an optional fallback, not a requirement for room access.
+        try:
+            saved_name = str(auth.get_user(uid).display_name or "").strip()
+        except Exception:
+            pass
+        return saved_name or uid[:8]
+
     result["members"] = [
-        {"uid": uid, "submitted": uid in submitted, "nickname": profiles.get(uid, {}).get("nickname")}
+        {"uid": uid, "submitted": uid in submitted,
+         "nickname": nickname_for(uid),
+         "role": "owner" if uid == result["owner_uid"] else "member"}
         for uid in member_ids
     ]
+    result["room_identity"] = build_room_identity(member_ids, profiles, room_preferences)
     # Explicit current-user state lets Flutter skip the form on re-entry.
     result["my_preferences_submitted"] = user["uid"] in submitted
     schedule_data = snap.to_dict() or {}
@@ -594,7 +611,6 @@ async def save_preferences(
     room_id: str,
     body: RoomPreferenceRequest,
     user: Annotated[dict, Depends(current_user)],
-    regenerate: bool = Query(default=True, description="입력 변경 후 AI 코스 자동 재생성"),
 ):
     uid = user["uid"]
     snapshot = await asyncio.to_thread(_member_room, room_id, uid)
@@ -634,20 +650,9 @@ async def save_preferences(
 
     changed = await asyncio.to_thread(persist, db.transaction())
     result = {"message": "약속 조건을 저장했습니다.", "room_id": room_id, "changed": changed}
-    if changed and regenerate:
-        try:
-            result["recommendation"] = await _regenerate_room(room_id, user["uid"])
-            result["recommendation_status"] = "updated"
-        except HTTPException as exc:
-            # 조건 자체는 저장되어야 한다. 실패·미완료를 명확하게 알려준다.
-            result["recommendation_status"] = (
-                "pending" if isinstance(exc.detail, dict) and exc.detail.get("missing_uids") else "failed"
-            )
-            result["recommendation_error"] = exc.detail
-    elif changed:
-        result["recommendation_status"] = "stale"
-    else:
-        result["recommendation_status"] = "unchanged"
+    # Saving personal conditions never calls AI or requests anyone's consent.
+    # Only the room owner's explicit /recommend action generates an itinerary.
+    result["recommendation_status"] = "stale" if changed else "unchanged"
     return result
 
 
@@ -1878,7 +1883,10 @@ _MAX_ACTIVE_RECOMMENDATIONS = 3
 
 async def _regenerate_room(room_id: str, uid: str) -> dict:
     room_snap = await asyncio.to_thread(_member_room, room_id, uid)
-    if (room_snap.to_dict() or {}).get('confirmed_appointment'):
+    room = room_snap.to_dict() or {}
+    if room.get('owner_uid') != uid:
+        raise HTTPException(403, '코스 생성은 방장만 할 수 있습니다.')
+    if room.get('confirmed_appointment'):
         raise HTTPException(409, '이미 확정된 약속입니다.')
     if room_id in _active_recommendations or len(_active_recommendations) >= _MAX_ACTIVE_RECOMMENDATIONS:
         raise HTTPException(429, '추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.')

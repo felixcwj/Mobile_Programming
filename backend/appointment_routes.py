@@ -38,6 +38,10 @@ class AppointmentConfirmation(BaseModel):
     version: int | None = Field(default=None, ge=1)
 
 
+class AppointmentReopen(BaseModel):
+    version: int = Field(ge=1)
+
+
 def appointment_window(day, start, end):
     starts = datetime.combine(day, time.fromisoformat(start), KST)
     ends = datetime.combine(day, time.fromisoformat(end), KST)
@@ -209,7 +213,7 @@ def make_appointment_router(db, current_user, collect_constraints):
                     raise HTTPException(409, "이미 확정된 약속입니다. 최신 버전을 확인하세요.")
             elif body.version is not None:
                 raise HTTPException(409, "아직 확정된 약속이 없습니다.")
-            new_version = (previous or {}).get("version", 0) + 1
+            new_version = max((previous or {}).get("version", 0), live.get("last_confirmation_version", 0)) + 1
             value = {
                 "date": day.isoformat(),
                 "starts_at": starts_at,
@@ -224,6 +228,7 @@ def make_appointment_router(db, current_user, collect_constraints):
             members = list(live.get("member_uids", []))
             transaction.update(ref, {
                 "confirmed_appointment": value,
+                "last_confirmation_version": new_version,
                 "updated_at": firestore.SERVER_TIMESTAMP,
             })
             for member_uid in members:
@@ -231,6 +236,47 @@ def make_appointment_router(db, current_user, collect_constraints):
             return value
 
         return {"room_id": room_id, "appointment": apply(db.transaction())}
+
+    @router.post("/rooms/{room_id}/appointment/reopen")
+    def reopen_appointment(room_id: str, body: AppointmentReopen, user: User):
+        """Owner-only: return a confirmed itinerary to editing without a vote.
+
+        Keep an immutable archived snapshot, remove active calendar history,
+        and let all members see the reopened draft via the shared room status.
+        """
+        uid = user["uid"]
+        ref = room_ref(room_id)
+
+        @firestore.transactional
+        def apply(transaction):
+            snap = ref.get(transaction=transaction)
+            if not snap.exists:
+                raise HTTPException(404, "약속 방을 찾을 수 없습니다.")
+            room = snap.to_dict() or {}
+            if uid not in room.get("member_uids", []) or room.get("owner_uid") != uid:
+                raise HTTPException(403, "약속 확정 취소는 방장만 할 수 있습니다.")
+            previous = room.get("confirmed_appointment")
+            if not previous:
+                raise HTTPException(409, "확정된 약속이 없습니다.")
+            if previous.get("version") != body.version:
+                raise HTTPException(409, "확정된 약속이 변경되었습니다. 다시 불러오세요.")
+            archive = ref.collection("confirmation_history").document(str(body.version))
+            transaction.set(archive, {
+                **previous,
+                "reopened_by": uid,
+                "reopened_at": firestore.SERVER_TIMESTAMP,
+            })
+            transaction.update(ref, {
+                "confirmed_appointment": None,
+                "last_confirmation_version": max(
+                    room.get("last_confirmation_version", 0), body.version),
+                "updated_at": firestore.SERVER_TIMESTAMP,
+            })
+            for member_uid in room.get("member_uids", []):
+                transaction.delete(own_history(member_uid, room_id))
+            return body.version
+
+        return {"room_id": room_id, "status": "reopened", "previous_version": apply(db.transaction())}
 
     def date_availability(room_id, room, target_date, transaction=None):
         """Read saved preferred dates; these are not explicit votes/consent."""

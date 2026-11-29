@@ -21,6 +21,7 @@ class RoomsController extends ChangeNotifier {
   final Set<String> _recommending = {};
   bool isRecommending(String id) => _recommending.contains(id);
   bool canConfirm(String id) => !online || (api?.currentUserId != null && _roomOwners[id] == api?.currentUserId);
+  bool canGenerate(String id) => canConfirm(id);
   bool isConfirming(String id) => _confirming.contains(id);
   int _refreshGeneration = 0;
   bool _disposed = false;
@@ -242,6 +243,11 @@ class RoomsController extends ChangeNotifier {
             : ends[id];
         final location = appointment != null ? appointment['location']?.toString() : locations[id];
         final version = appointment != null ? (appointment['version'] as num?)?.toInt() : null;
+        final identity = detail['room_identity'];
+        final sharedIdentity = identity is Map ? identity : const {};
+        List<String> identityTags(String key) =>
+            (sharedIdentity[key] as List? ?? const [])
+                .whereType<String>().toList(growable: false);
         final members = <RoomMember>[];
         for (final raw in detail['members'] as List? ?? []) {
           if (raw is! Map) continue;
@@ -306,6 +312,10 @@ class RoomsController extends ChangeNotifier {
         restored.add(PlanRoom(
           id: id,
           title: (detail['title'] ?? '새 약속방').toString(),
+          subtitle: (sharedIdentity['subtitle'] ?? '').toString(),
+          subtitleEn: (sharedIdentity['subtitle_en'] ?? '').toString(),
+          keywords: identityTags('keywords'),
+          keywordsEn: identityTags('keywords_en'),
           date: start ?? DateTime.tryParse((detail['appointment_day'] ?? '').toString()),
           end: end,
           appointmentVersion: version,
@@ -491,7 +501,7 @@ class RoomsController extends ChangeNotifier {
       'budget': budget,
       'activities': activities,
       'additional_notes': notes,
-    }, timeout: const Duration(seconds: 180));
+    }, timeout: const Duration(seconds: 45));
     final error = result['recommendation_error'];
     if (result['recommendation_status'] == 'failed' && error is String) {
       _recommendationIssues[roomId] = PlanitApiException(error, isServerMessage: true);
@@ -509,6 +519,9 @@ class RoomsController extends ChangeNotifier {
   Future<void> recommendRemote(String roomId) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
+    if (!canGenerate(roomId)) {
+      throw const PlanitApiException('코스 생성은 방장만 할 수 있습니다.');
+    }
     if (_recommending.contains(roomId)) return;
     _recommending.add(roomId);
     if (!_disposed) notifyListeners();
@@ -547,6 +560,22 @@ class RoomsController extends ChangeNotifier {
         '/rooms/${Uri.encodeComponent(roomId)}/appointment/date',
         body: {'date': day, 'version': version},
         timeout: const Duration(seconds: 180));
+    await refresh();
+  }
+
+  Future<void> reopenRemote(String roomId) async {
+    final service = api;
+    if (service == null) throw StateError('API not configured.');
+    if (!canConfirm(roomId)) {
+      throw const PlanitApiException('확정 취소는 방장만 할 수 있습니다.');
+    }
+    final current = room(roomId);
+    if (current.status != RoomStatus.confirmed || current.appointmentVersion == null) {
+      throw const PlanitApiException('확정된 약속 정보를 다시 불러와 주세요.');
+    }
+    await service.request('POST',
+        '/rooms/${Uri.encodeComponent(roomId)}/appointment/reopen',
+        body: {'version': current.appointmentVersion});
     await refresh();
   }
 

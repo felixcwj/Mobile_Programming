@@ -61,6 +61,10 @@ class PlanRoom {
     this.end,
     this.recommendationSource,
     this.appointmentVersion,
+    this.subtitle = '',
+    this.subtitleEn = '',
+    this.keywords = const [],
+    this.keywordsEn = const [],
     required this.region,
     required this.inviteCode,
     required List<RoomMember> members,
@@ -77,6 +81,10 @@ class PlanRoom {
   final DateTime? end;
   final String? recommendationSource;
   final int? appointmentVersion;
+  final String subtitle;
+  final String subtitleEn;
+  final List<String> keywords;
+  final List<String> keywordsEn;
   final String region;
   final String inviteCode;
   final List<RoomMember> members;
@@ -104,6 +112,10 @@ class PlanRoom {
     end: clearDate ? null : end ?? this.end,
     recommendationSource: recommendationSource,
     appointmentVersion: appointmentVersion,
+    subtitle: subtitle,
+    subtitleEn: subtitleEn,
+    keywords: keywords,
+    keywordsEn: keywordsEn,
     region: region,
     inviteCode: inviteCode,
     members: members ?? this.members,
