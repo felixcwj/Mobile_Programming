@@ -9,16 +9,15 @@ class PlanitPageFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tablet = MediaQuery.sizeOf(context).shortestSide >= 600;
+    final tablet = MediaQuery.sizeOf(context).shortestSide >= 500;
     final radius = BorderRadius.circular(40);
     return Padding(
       padding: tablet
-          ? const EdgeInsets.all(24)
+          ? const EdgeInsets.all(8)
           : const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: tablet ? 600 : 440,
-          maxHeight: tablet ? 960 : double.infinity,
+          maxWidth: tablet ? double.infinity : 440,
         ),
         child: Container(
           key: const ValueKey('planit-frame-surface'),

@@ -56,28 +56,6 @@ class MeetSyncApp extends StatelessWidget {
     onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
     debugShowCheckedModeBanner: false,
     theme: planitTheme(ThemeData(useMaterial3: true)),
-    builder: (context, child) {
-      final media = MediaQuery.of(context);
-      final size = media.size;
-      if (size.shortestSide < 600 || child == null) {
-        return child ?? const SizedBox.shrink();
-      }
-      final ratio = size.width >= size.height ? 16 / 10 : 10 / 16;
-      return ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        child: Center(
-          child: AspectRatio(
-            aspectRatio: ratio,
-            child: LayoutBuilder(
-              builder: (context, constraints) => MediaQuery(
-                data: media.copyWith(size: constraints.biggest),
-                child: child,
-              ),
-            ),
-          ),
-        ),
-      );
-    },
     home: home ?? LoginScreen(accounts: accounts),
   );
 }

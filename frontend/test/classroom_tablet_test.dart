@@ -8,8 +8,15 @@ import 'package:meetsync/screens/login_screen.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  for (final size in [const Size(800, 1280), const Size(1280, 800)]) {
-    testWidgets('16:10 tablet keeps the page boundary visible at $size', (
+  for (final size in [
+    const Size(533, 853),
+    const Size(853, 533),
+    const Size(533, 889),
+    const Size(889, 533),
+    const Size(800, 1280),
+    const Size(1280, 800),
+  ]) {
+    testWidgets('Tablet fills the safe area at $size', (
       tester,
     ) async {
       tester.view.physicalSize = size * 2;
@@ -23,12 +30,10 @@ void main() {
         final frame = tester.getRect(
           find.byKey(const ValueKey('planit-frame-surface')),
         );
-        expect(frame.left, greaterThanOrEqualTo(24));
-        expect(frame.right, lessThanOrEqualTo(size.width - 24));
-        expect(frame.top, greaterThanOrEqualTo(48));
-        expect(frame.bottom, lessThanOrEqualTo(size.height - 48));
-        expect(frame.width, greaterThanOrEqualTo(500));
-        expect(frame.height, lessThanOrEqualTo(960));
+        expect(frame.left, closeTo(8, .01));
+        expect(frame.right, closeTo(size.width - 8, .01));
+        expect(frame.top, closeTo(32, .01));
+        expect(frame.bottom, closeTo(size.height - 32, .01));
         expect(tester.takeException(), isNull);
       }
 
