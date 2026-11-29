@@ -1,13 +1,13 @@
 import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb, kReleaseMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The evaluation tablet and team phones use the same APK.  No server address
-/// is baked into the release build; each device can be pointed at the team's
-/// actual HTTPS backend without rebuilding.
 class PlanitServerConfig {
   PlanitServerConfig._();
 
-  static const buildUrl = String.fromEnvironment('PLANIT_API_BASE_URL');
+  static const buildUrl = String.fromEnvironment(
+    'PLANIT_API_BASE_URL',
+    defaultValue: 'https://planit-team-backend.vercel.app',
+  );
   static const storageKey = 'planit_test_backend_url_v1';
   static String _url = buildUrl;
 
