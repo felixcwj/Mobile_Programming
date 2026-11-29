@@ -25,6 +25,17 @@ class RoomDetailScreen extends StatelessWidget {
   final RoomsController controller;
   final ValueChanged<PlanRoom>? onConfirmed;
 
+  Future<void> _copyCode(BuildContext context, String code) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: code));
+      if (!context.mounted) return;
+      showPlanitNotice(context, Text(l10n(context).inviteCodeCopied));
+    } catch (_) {
+      if (!context.mounted) return;
+      showPlanitNotice(context, Text(l10n(context).pressAndHoldTheCodeToCopy));
+    }
+  }
+
   Future<void> _pickSchedule(BuildContext context, PlanRoom room) async {
     final date = await showDatePicker(
       context: context,
