@@ -304,3 +304,30 @@ def test_date_change_restores_only_matching_legacy_course(setup_app):
         {"recommendation_revision": "old", "date": "2026-11-15"},
         db.docs["rooms/r1/recommendations/latest"],
     )
+
+
+def test_three_members_receive_only_the_reviewed_recommendation(setup_app):
+    client, db, who = setup_app
+    db.docs["rooms/r1"]["member_uids"].append("charlie")
+    rec = db.docs["rooms/r1/recommendations/latest"]
+    rec["recommendation_id"] = "new-result"
+    for stale in ("old-result", "revision1"):
+        response = client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": stale})
+        assert response.status_code == 409
+        assert "confirmed_appointment" not in db.docs["rooms/r1"]
+    response = client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "new-result"})
+    assert response.status_code == 200, response.text
+    course = response.json()["appointment"]["course"]
+    for member in ("alice", "bob", "charlie"):
+        who["uid"] = member
+        assert client.get("/rooms/r1/appointment").json()["appointment"]["course"] == course
+        assert client.get("/mypage/appointments").json()["appointments"][0]["appointment_version"] == 1
+
+
+def test_stale_host_device_cannot_overwrite_new_date(setup_app):
+    client, db, who = setup_app
+    assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
+    assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-20", "version": 1}).status_code == 200
+    assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-25", "version": 1}).status_code == 409
+    who["uid"] = "bob"
+    assert client.get("/rooms/r1/appointment").json()["appointment"]["date"] == "2026-11-20"

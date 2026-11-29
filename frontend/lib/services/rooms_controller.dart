@@ -187,20 +187,25 @@ class RoomsController extends ChangeNotifier {
   final _failedRoomIds = <String>{};
   PlanitApiException? recommendationIssue(String id) => _recommendationIssues[id];
   bool hasRoomLoadError(String id) => _failedRoomIds.contains(id);
+  String? recommendationRevision(String id) => _revisions[id];
 
   Future<void> refresh({bool onlyIfChanged = false}) async {
     final service = api;
     if (service == null || _disposed) return;
-    final startGeneration = _refreshGeneration;
+    final startGeneration = onlyIfChanged ? _refreshGeneration : ++_refreshGeneration;
     final revisions = <String, String>{};
     final owners = <String, String>{};
     final list = await service.listRooms();
     final revision = list.map((room) => (room['room_id'], room['updated_at'])).join('|');
-    if (_disposed ||
-        (onlyIfChanged && (startGeneration != _refreshGeneration ||
-            revision == _roomListRevision))) return;
-    final generation = ++_refreshGeneration;
-    final appointments = await service.request('GET', '/calendar/room-appointments');
+    if (_disposed || startGeneration != _refreshGeneration ||
+        (onlyIfChanged && revision == _roomListRevision)) return;
+    final generation = onlyIfChanged ? ++_refreshGeneration : startGeneration;
+    Map<String, dynamic> appointments = {};
+    try {
+      appointments = await service.request('GET', '/calendar/room-appointments');
+    } on PlanitApiException {
+      // Room details carry schedule data independently of the calendar list.
+    }
     final dates = <String, DateTime>{};
     final ends = <String, DateTime>{};
     final locations = <String, String>{};
@@ -226,6 +231,17 @@ class RoomsController extends ChangeNotifier {
       try {
         final detail = await service.getRoom(id);
         owners[id] = (detail['owner_uid'] ?? '').toString();
+        final rawAppointment = detail['appointment'];
+        final appointment = rawAppointment is Map ? rawAppointment : null;
+        final status = appointment != null ? appointment['status'] : statusByRoom[id];
+        final start = appointment != null
+            ? DateTime.tryParse((appointment['starts_at'] ?? '').toString())?.toLocal()
+            : dates[id];
+        final end = appointment != null
+            ? DateTime.tryParse((appointment['ends_at'] ?? '').toString())?.toLocal()
+            : ends[id];
+        final location = appointment != null ? appointment['location']?.toString() : locations[id];
+        final version = appointment != null ? (appointment['version'] as num?)?.toInt() : null;
         final members = <RoomMember>[];
         for (final raw in detail['members'] as List? ?? []) {
           if (raw is! Map) continue;
@@ -253,7 +269,7 @@ class RoomsController extends ChangeNotifier {
         final stops = <CourseStop>[];
         String? recommendationSource;
         String? recommendedRegion;
-        var roomStatus = statusByRoom[id] == 'confirmed'
+        var roomStatus = status == 'confirmed'
             ? RoomStatus.confirmed : RoomStatus.collecting;
         try {
           final recommendation = await service.request(
@@ -277,7 +293,7 @@ class RoomsController extends ChangeNotifier {
                       .whereType<String>().toList(growable: false),
                 ));
               }
-              final revision = recommendation['source_revision'];
+              final revision = recommendation['recommendation_id'] ?? recommendation['source_revision'];
               if (revision is String) revisions[id] = revision;
               if (stops.isNotEmpty && roomStatus != RoomStatus.confirmed) {
                 roomStatus = RoomStatus.recommended;
@@ -290,10 +306,11 @@ class RoomsController extends ChangeNotifier {
         restored.add(PlanRoom(
           id: id,
           title: (detail['title'] ?? '새 약속방').toString(),
-          date: dates[id] ?? DateTime.tryParse((detail['appointment_day'] ?? '').toString()),
-          end: ends[id],
-          region: statusByRoom[id] == 'confirmed' && (locations[id]?.isNotEmpty ?? false)
-              ? locations[id]!
+          date: start ?? DateTime.tryParse((detail['appointment_day'] ?? '').toString()),
+          end: end,
+          appointmentVersion: version,
+          region: status == 'confirmed' && (location?.isNotEmpty ?? false)
+              ? location!
               : recommendedRegion ?? '지역 미정',
           inviteCode: (detail['invite_code'] ?? '').toString(),
           members: members,
@@ -302,7 +319,12 @@ class RoomsController extends ChangeNotifier {
           course: stops,
           recommendationSource: recommendationSource,
         ));
-      } on PlanitApiException {
+      } on PlanitApiException catch (error) {
+        if (error.statusCode == 403 || error.statusCode == 404) {
+          owners.remove(id);
+          revisions.remove(id);
+          continue;
+        }
         failedRooms.add(id);
         final index = _rooms.indexWhere((room) => room.id == id);
         if (index >= 0) {
@@ -430,13 +452,16 @@ class RoomsController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> setDateRemote(String id, DateTime? value) async {
+  Future<void> setDateRemote(String id, DateTime? value, {int? expectedVersion}) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
-    final current = await service.request(
-        'GET', '/rooms/${Uri.encodeComponent(id)}/schedule');
-    final saved = current['schedule'];
-    final version = saved is Map ? (saved['version'] as num?)?.toInt() ?? 0 : 0;
+    var version = expectedVersion;
+    if (version == null) {
+      final current = await service.request(
+          'GET', '/rooms/${Uri.encodeComponent(id)}/schedule');
+      final saved = current['schedule'];
+      version = saved is Map ? (saved['version'] as num?)?.toInt() ?? 0 : 0;
+    }
     await service.request('PUT', '/rooms/${Uri.encodeComponent(id)}/schedule', body: {
       'starts_at': value?.toUtc().toIso8601String(), 'version': version,
     });
@@ -502,13 +527,16 @@ class RoomsController extends ChangeNotifier {
     }
   }
 
-  Future<void> changeConfirmedDateRemote(String roomId, DateTime date) async {
+  Future<void> changeConfirmedDateRemote(String roomId, DateTime date, {int? expectedVersion}) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
-    final latest = await service.request('GET',
-        '/rooms/${Uri.encodeComponent(roomId)}/appointment');
-    final appointment = latest['appointment'];
-    final version = appointment is Map ? (appointment['version'] as num?)?.toInt() : null;
+    var version = expectedVersion;
+    if (version == null) {
+      final latest = await service.request('GET',
+          '/rooms/${Uri.encodeComponent(roomId)}/appointment');
+      final appointment = latest['appointment'];
+      version = appointment is Map ? (appointment['version'] as num?)?.toInt() : null;
+    }
     if (version == null) {
       throw const PlanitApiException('확정된 약속 정보를 확인할 수 없습니다.');
     }
@@ -527,7 +555,16 @@ class RoomsController extends ChangeNotifier {
     if (service == null) throw StateError('API not configured.');
     await service.request('DELETE',
         '/rooms/${Uri.encodeComponent(roomId)}/members/me');
-    await refresh();
+    if (_disposed) return;
+    _refreshGeneration++;
+    _rooms.removeWhere((room) => room.id == roomId);
+    _roomCreationChanges.remove(roomId);
+    _roomOwners.remove(roomId);
+    _revisions.remove(roomId);
+    _failedRoomIds.remove(roomId);
+    _recommendationIssues.remove(roomId);
+    _roomListRevision = null;
+    notifyListeners();
   }
   Future<bool> confirmRemote(String roomId) async {
     final service = api;

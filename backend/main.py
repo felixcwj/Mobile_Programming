@@ -229,7 +229,7 @@ def current_user(
 
 from mypage_routes import make_mypage_router
 from calendar_routes import make_calendar_router
-from appointment_routes import _confirmed_course, make_appointment_router
+from appointment_routes import _confirmed_course, appointment_history_data, make_appointment_router
 
 app.include_router(make_mypage_router(db, current_user, nickname_key, firebase_password_login))
 app.include_router(make_calendar_router(db, current_user))
@@ -541,6 +541,16 @@ def get_room(room_id: str, user: Annotated[dict, Depends(current_user)]):
     owner = result["owner_uid"]
     owner_pref = prefs.document(owner).get().to_dict() or {} if owner in submitted else {}
     result["appointment_day"] = _room_day(schedule_data, owner_pref)
+    confirmed = schedule_data.get("confirmed_appointment")
+    schedule = schedule_data.get("room_schedule") or {}
+    appointment = confirmed or schedule
+    result["appointment"] = {
+        "status": "confirmed" if confirmed else "scheduled",
+        "starts_at": appointment.get("starts_at"),
+        "ends_at": appointment.get("ends_at"),
+        "location": appointment.get("location"),
+        "version": appointment.get("version", 0),
+    }
     return result
 
 
@@ -562,21 +572,10 @@ def _join_room_tx(tx, invite_ref, uid):
     if len(members) >= max_members:
         raise HTTPException(409, f"약속 방 최대 인원({max_members}명)에 도달했습니다.")
     tx.update(room_ref, {"member_uids": members + [uid], "updated_at": datetime.now(timezone.utc)})
-    confirmed = (snap.to_dict() or {}).get("confirmed_appointment")
+    confirmed = room.get("confirmed_appointment")
     if confirmed:
         history_ref = db.collection("users").document(uid).collection("appointment_history").document(room_id)
-        tx.set(history_ref, {
-            "room_id": room_id,
-            "title": (snap.to_dict() or {}).get("title") or "새 약속방",
-            "date": confirmed["date"],
-            "starts_at": confirmed["starts_at"],
-            "ends_at": confirmed["ends_at"],
-            "location": confirmed.get("location", ""),
-            "appointment_version": confirmed["version"],
-            "status": "active",
-            "uid": uid,
-            "updated_at": firestore.SERVER_TIMESTAMP,
-        })
+        tx.set(history_ref, appointment_history_data(room_id, room, confirmed, uid))
     return room_id, True
 
 
@@ -707,20 +706,10 @@ def _leave_room_tx(tx, room_ref, uid):
         tx.delete(room_ref)
         tx.delete(invite_ref)
     tx.delete(pref_ref)
-    if data.get("confirmed_appointment"):
+    confirmed = data.get("confirmed_appointment")
+    if confirmed:
         history_ref = db.collection("users").document(uid).collection("appointment_history").document(room_ref.id)
-        tx.set(history_ref, {
-            "room_id": room_ref.id,
-            "title": data.get("title") or "새 약속방",
-            "date": data["confirmed_appointment"]["date"],
-            "starts_at": data["confirmed_appointment"]["starts_at"],
-            "ends_at": data["confirmed_appointment"]["ends_at"],
-            "location": data["confirmed_appointment"].get("location", ""),
-            "appointment_version": data["confirmed_appointment"]["version"],
-            "status": "left",
-            "uid": uid,
-            "updated_at": firestore.SERVER_TIMESTAMP,
-        })
+        tx.set(history_ref, appointment_history_data(room_ref.id, data, confirmed, uid, status="left"))
     return len(remaining) == 0
 
 
@@ -1946,6 +1935,7 @@ async def _generate_room_course(room_id: str, uid: str, room_snap, lease_ref, le
     result = {
         'room_id': room_id,
         'generated_at': datetime.now(timezone.utc),
+        'recommendation_id': uuid4().hex,
         'model': ('kakao-verified-rule-based' if plan.get('recommendation_source')
                   else OPENROUTER_MODEL),
         'source_revision': conditions['source_revision'],

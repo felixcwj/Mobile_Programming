@@ -60,6 +60,7 @@ class PlanRoom {
     this.date,
     this.end,
     this.recommendationSource,
+    this.appointmentVersion,
     required this.region,
     required this.inviteCode,
     required List<RoomMember> members,
@@ -75,6 +76,7 @@ class PlanRoom {
   final DateTime? date;
   final DateTime? end;
   final String? recommendationSource;
+  final int? appointmentVersion;
   final String region;
   final String inviteCode;
   final List<RoomMember> members;
@@ -101,6 +103,7 @@ class PlanRoom {
     date: clearDate ? null : date ?? this.date,
     end: clearDate ? null : end ?? this.end,
     recommendationSource: recommendationSource,
+    appointmentVersion: appointmentVersion,
     region: region,
     inviteCode: inviteCode,
     members: members ?? this.members,

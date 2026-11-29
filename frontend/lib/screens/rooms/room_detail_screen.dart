@@ -43,6 +43,7 @@ class RoomDetailScreen extends StatelessWidget {
         await controller.changeConfirmedDateRemote(
           room.id,
           date,
+          expectedVersion: room.appointmentVersion,
         );
         if (!context.mounted) return;
         showPlanitNotice(
@@ -66,7 +67,7 @@ class RoomDetailScreen extends StatelessWidget {
     try {
       final selected = scrollTimeOnDate(date, time);
       if (controller.online) {
-        await controller.setDateRemote(room.id, selected);
+        await controller.setDateRemote(room.id, selected, expectedVersion: room.appointmentVersion);
       } else {
         controller.setDate(room.id, selected);
       }
@@ -78,7 +79,7 @@ class RoomDetailScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _removeSchedule(BuildContext context) async {
+  Future<void> _removeSchedule(BuildContext context, PlanRoom room) async {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -99,7 +100,7 @@ class RoomDetailScreen extends StatelessWidget {
     if (accepted == true) {
       try {
         if (controller.online) {
-          await controller.setDateRemote(roomId, null);
+          await controller.setDateRemote(roomId, null, expectedVersion: room.appointmentVersion);
         } else {
           controller.setDate(roomId, null);
         }
@@ -207,7 +208,7 @@ class RoomDetailScreen extends StatelessWidget {
                   ),
                   if (room.date != null && room.status != RoomStatus.confirmed)
                     TextButton(
-                      onPressed: () => _removeSchedule(context),
+                      onPressed: () => _removeSchedule(context, room),
                       child: Text(
                         l10n(context).removeDate,
                         style: TextStyle(fontSize: 12),

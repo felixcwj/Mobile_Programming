@@ -198,7 +198,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         builder: (_) => CalendarScreen(
           controller: _calendarController,
           initialDate: initialDate,
-          onOpenRoom: (id) => _openRoom(_roomsController.room(id)),
+          onOpenRoom: _openRoomById,
         ),
       ),
     );
@@ -214,7 +214,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _openEntry(CalendarEntry entry) {
     if (entry.event.roomId != null) {
-      _openRoom(_roomsController.room(entry.event.roomId!));
+      _openRoomById(entry.event.roomId!);
     } else {
       _openCalendar(initialDate: entry.start);
     }
@@ -421,6 +421,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _showMessage(String message) {
     showPlanitNotice(context, Text(message));
+  }
+
+  void _openRoomById(String id) {
+    for (final room in _rooms) {
+      if (room.id == id) {
+        _openRoom(room);
+        return;
+      }
+    }
+    _showMessage(Localizations.localeOf(context).languageCode == 'ko'
+        ? '이 약속 방에 더 이상 접근할 수 없습니다.'
+        : 'This room is no longer available.');
   }
 
   void _openRoom(PlanRoom room) {

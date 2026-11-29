@@ -184,11 +184,11 @@ def main():
             backend._openrouter_course = fixture_course
 
             rec = check(client.post(f"/rooms/{room_id}/recommend", headers=a))
-            revision = rec["source_revision"]
+            revision = rec["recommendation_id"]
             assert rec["plan"]["stops"][0]["place_id"] == "kakao-fixture-1"
             assert check(client.get(
                 f"/rooms/{room_id}/recommendation", headers=b
-            ))["source_revision"] == revision
+            ))["recommendation_id"] == revision
             check(client.post(f"/rooms/{room_id}/appointment/confirm",
                               headers=b,
                               json={"recommendation_revision": revision}), 403)

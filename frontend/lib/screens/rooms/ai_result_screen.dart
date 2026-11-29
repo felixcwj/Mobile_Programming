@@ -43,6 +43,7 @@ class AiResultScreen extends StatelessWidget {
   }
 
   Future<void> _confirm(BuildContext context) async {
+    final revision = controller.recommendationRevision(roomId);
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -62,6 +63,9 @@ class AiResultScreen extends StatelessWidget {
     );
     if (accepted != true || !context.mounted) return;
     try {
+      if (controller.online && revision != controller.recommendationRevision(roomId)) {
+        throw const PlanitApiException("추천 코스가 바뀌었습니다. 최신 코스를 확인해 주세요.");
+      }
       final confirmed = controller.online
           ? await controller.confirmRemote(roomId)
           : controller.confirm(roomId);
@@ -82,6 +86,16 @@ class AiResultScreen extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) {
+      if (!controller.rooms.any((room) => room.id == roomId)) {
+        return RoomPageScaffold(
+          title: l10n(context).aiRecommendations,
+          child: Center(child: Text(
+            Localizations.localeOf(context).languageCode == 'ko'
+                ? '이 약속 방에 더 이상 접근할 수 없습니다.'
+                : 'This room is no longer available.',
+          )),
+        );
+      }
       final room = controller.room(roomId);
       final confirmed = room.status == RoomStatus.confirmed;
       final korean = Localizations.localeOf(context).languageCode == 'ko';

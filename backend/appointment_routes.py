@@ -51,12 +51,27 @@ def _confirmed_course(appointment, recommendation):
         return appointment["course"]
     plan = recommendation.get("plan") or {}
     revision = appointment.get("recommendation_revision")
-    if revision and revision == recommendation.get("source_revision") and (
+    if revision and revision == (recommendation.get("recommendation_id") or recommendation.get("source_revision")) and (
         str(plan.get("date")) == appointment.get("date")
     ):
         return plan.get("stops") or []
     return []
 
+
+def appointment_history_data(room_id, room, appointment, uid, status="active"):
+    return {
+        "room_id": room_id,
+        "title": room.get("title") or "새 약속방",
+        "date": appointment["date"],
+        "starts_at": appointment["starts_at"],
+        "ends_at": appointment["ends_at"],
+        "location": appointment.get("location", ""),
+        "additional_notes": appointment.get("additional_notes", ""),
+        "appointment_version": appointment["version"],
+        "status": status,
+        "uid": uid,
+        "updated_at": firestore.SERVER_TIMESTAMP,
+    }
 
 def make_appointment_router(db, current_user, collect_constraints):
     router = APIRouter(tags=["appointments"])
@@ -76,21 +91,6 @@ def make_appointment_router(db, current_user, collect_constraints):
         if uid not in data.get("member_uids", []):
             raise HTTPException(403, "현재 약속 방 참가자만 접근할 수 있습니다.")
         return data
-
-    def history_data(room_id, room, appointment, uid):
-        return {
-            "room_id": room_id,
-            "title": room.get("title") or "새 약속방",
-            "date": appointment["date"],
-            "starts_at": appointment["starts_at"],
-            "ends_at": appointment["ends_at"],
-            "location": appointment.get("location", ""),
-            "additional_notes": appointment.get("additional_notes", ""),
-            "appointment_version": appointment["version"],
-            "status": "active",
-            "uid": uid,
-            "updated_at": firestore.SERVER_TIMESTAMP,
-        }
 
     @router.put("/rooms/{room_id}/schedule")
     def set_room_schedule(room_id: str, body: RoomScheduleInput, user: User):
@@ -167,7 +167,8 @@ def make_appointment_router(db, current_user, collect_constraints):
         if not recommendation.exists:
             raise HTTPException(409, "먼저 AI 추천을 생성하세요.")
         rec = recommendation.to_dict() or {}
-        if rec.get("source_revision") != conditions["source_revision"] or body.recommendation_revision != rec.get("source_revision"):
+        selected_revision = rec.get("recommendation_id") or rec.get("source_revision")
+        if rec.get("source_revision") != conditions["source_revision"] or body.recommendation_revision != selected_revision:
             raise HTTPException(409, "추천 조건이 바뀌었습니다. 최신 추천을 확인하세요.")
         plan = rec.get("plan") or {}
         if isinstance(plan.get("date"), date):
@@ -199,7 +200,8 @@ def make_appointment_router(db, current_user, collect_constraints):
             current_rec = latest.to_dict() or {}
             if live.get("owner_uid") != uid or uid not in live.get("member_uids", []):
                 raise HTTPException(403, "약속 확정 권한이 없습니다.")
-            if current_rec.get("source_revision") != body.recommendation_revision:
+            live_revision = current_rec.get("recommendation_id") or current_rec.get("source_revision")
+            if live_revision != selected_revision or current_rec.get("plan") != plan:
                 raise HTTPException(409, "AI 추천 결과가 변경되었습니다.")
             previous = live.get("confirmed_appointment")
             if previous is not None:
@@ -225,7 +227,7 @@ def make_appointment_router(db, current_user, collect_constraints):
                 "updated_at": firestore.SERVER_TIMESTAMP,
             })
             for member_uid in members:
-                transaction.set(own_history(member_uid, room_id), history_data(room_id, live, value, member_uid))
+                transaction.set(own_history(member_uid, room_id), appointment_history_data(room_id, live, value, member_uid))
             return value
 
         return {"room_id": room_id, "appointment": apply(db.transaction())}
@@ -311,7 +313,7 @@ def make_appointment_router(db, current_user, collect_constraints):
                 updated['additional_notes'] = body.additional_notes
             transaction.update(ref, {"confirmed_appointment": updated, "updated_at": firestore.SERVER_TIMESTAMP})
             for member_uid in room.get("member_uids", []):
-                transaction.set(own_history(member_uid, room_id), history_data(room_id, room, updated, member_uid))
+                transaction.set(own_history(member_uid, room_id), appointment_history_data(room_id, room, updated, member_uid))
             return updated
 
         return {"room_id": room_id, "appointment": apply(db.transaction())}
