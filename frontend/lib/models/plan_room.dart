@@ -17,6 +17,7 @@ class RoomMember {
     this.isSelf = false,
     this.displayNumber,
     this.isOwner = false,
+    this.uid,
   });
   final String name;
   final bool submitted;
@@ -24,6 +25,7 @@ class RoomMember {
   final bool isSelf;
   final int? displayNumber;
   final bool isOwner;
+  final String? uid;
 
   RoomMember copyWith({bool? submitted, String? summary}) => RoomMember(
     name: name,
@@ -32,6 +34,7 @@ class RoomMember {
     isSelf: isSelf,
     displayNumber: displayNumber,
     isOwner: isOwner,
+    uid: uid,
   );
 }
 
@@ -41,11 +44,13 @@ class CourseStop {
     required this.title,
     required this.description,
     this.placeId,
+    this.attendeeUids = const [],
   });
   final String time;
   final String title;
   final String description;
   final String? placeId;
+  final List<String> attendeeUids;
 }
 
 class PlanRoom {

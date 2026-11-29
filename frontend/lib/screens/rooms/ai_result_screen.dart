@@ -84,6 +84,7 @@ class AiResultScreen extends StatelessWidget {
     builder: (context, _) {
       final room = controller.room(roomId);
       final confirmed = room.status == RoomStatus.confirmed;
+      final korean = Localizations.localeOf(context).languageCode == 'ko';
       return RoomPageScaffold(
         title: confirmed
             ? l10n(context).confirmedItinerary
@@ -197,6 +198,12 @@ class AiResultScreen extends StatelessWidget {
                                     height: 1.5,
                                   ),
                                 ),
+                                if (room.members.any((member) => room.course[i].attendeeUids.contains(member.uid)))
+                                  Text(
+                                    '${korean ? '참여 가능' : 'Available'} · '
+                                    '${room.members.where((member) => room.course[i].attendeeUids.contains(member.uid)).map((member) => member.name).join(', ')}',
+                                    style: const TextStyle(color: roomMuted),
+                                  ),
                                 if (room.course[i].placeId != null)
                                   TextButton.icon(
                                     onPressed: () => _openVerifiedPlace(

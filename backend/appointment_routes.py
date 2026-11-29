@@ -2,7 +2,7 @@ from datetime import date, datetime, time, timezone
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from firebase_admin import firestore
 from pydantic import BaseModel, Field, model_validator
 
@@ -46,7 +46,19 @@ def appointment_window(day, start, end):
     return starts.astimezone(timezone.utc), ends.astimezone(timezone.utc)
 
 
-def make_appointment_router(db, current_user, collect_constraints, regenerate_room=None):
+def _confirmed_course(appointment, recommendation):
+    if appointment.get("course"):
+        return appointment["course"]
+    plan = recommendation.get("plan") or {}
+    revision = appointment.get("recommendation_revision")
+    if revision and revision == recommendation.get("source_revision") and (
+        str(plan.get("date")) == appointment.get("date")
+    ):
+        return plan.get("stops") or []
+    return []
+
+
+def make_appointment_router(db, current_user, collect_constraints):
     router = APIRouter(tags=["appointments"])
     User = Annotated[dict, Depends(current_user)]
 
@@ -243,7 +255,6 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
             "available_count": matched,
             "all_available": total > 0 and matched == total,
             "members": members,
-            "requires_member_confirmation": total == 0 or matched != total,
             "note": "저장된 가능 날짜만 비교합니다. 참가자의 명시적인 날짜 변경 동의는 아닙니다.",
         }
 
@@ -252,27 +263,11 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
         room = room_for_member(room_id, user["uid"])
         return date_availability(room_id, room, date)
 
-    async def refresh_recommendation(room_id, uid, result):
-        if not result.get("recommendation_needs_refresh"):
-            result["recommendation_status"] = "unchanged"
-            return result
-        if regenerate_room is None:
-            result["recommendation_status"] = "stale"
-            return result
-        try:
-            result["recommendation"] = await regenerate_room(room_id, uid)
-            result["recommendation_status"] = "updated"
-        except HTTPException as exc:
-            result["recommendation_status"] = "pending" if exc.status_code == 409 else "failed"
-            result["recommendation_error"] = exc.detail
-        return result
-
     @router.patch("/rooms/{room_id}/appointment/date")
-    async def change_date(
+    def change_date(
         room_id: str,
         body: AppointmentDateChange,
         user: User,
-        require_all_available: bool = Query(default=False, description="저장된 가능 날짜가 전원 일치할 때만 변경"),
     ):
         uid = user["uid"]
         ref = room_ref(room_id)
@@ -303,45 +298,23 @@ def make_appointment_router(db, current_user, collect_constraints, regenerate_ro
             if old_start.date() == body.date and (
                 body.additional_notes is None or body.additional_notes == appointment.get('additional_notes', '')
             ):
-                return appointment, False, date_availability(room_id, room, body.date, transaction)
-            availability = date_availability(room_id, room, body.date, transaction)
-            if require_all_available and not availability["all_available"]:
-                raise HTTPException(409, detail={
-                    "message": "참가자 전원의 저장된 가능 날짜가 일치하지 않습니다.",
-                    "availability": availability,
-                })
+                return appointment
+            course = appointment.get("course")
+            if not course:
+                latest = ref.collection("recommendations").document("latest").get(transaction=transaction)
+                course = _confirmed_course(appointment, latest.to_dict() or {})
             starts_at, ends_at = appointment_window(body.date, old_start.time().isoformat(), old_end.time().isoformat())
             updated = {**appointment, "date": body.date.isoformat(), "starts_at": starts_at, "ends_at": ends_at, "version": body.version + 1, "recommendation_revision": None}
+            if course:
+                updated["course"] = course
             if body.additional_notes is not None:
                 updated['additional_notes'] = body.additional_notes
             transaction.update(ref, {"confirmed_appointment": updated, "updated_at": firestore.SERVER_TIMESTAMP})
             for member_uid in room.get("member_uids", []):
                 transaction.set(own_history(member_uid, room_id), history_data(room_id, room, updated, member_uid))
-            return updated, True, availability
+            return updated
 
-        appointment, changed, availability = apply(db.transaction())
-        return await refresh_recommendation(room_id, uid, {
-            "room_id": room_id,
-            "appointment": appointment,
-            "recommendation_needs_refresh": False,
-            "availability": availability,
-        })
-
-    @router.get('/rooms/{room_id}/appointment/date-requests')
-    def list_date_change_requests(room_id: str, user: User):
-        room_for_member(room_id, user['uid'])
-        requests = [snap.to_dict() or {} for snap in room_ref(room_id).collection('date_change_requests').stream()]
-        requests.sort(key=lambda entry: entry.get('created_at') or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-        return {'room_id': room_id, 'requests': requests}
-
-    class DateChangeVote(BaseModel):
-        approve: bool
-
-    @router.post('/rooms/{room_id}/appointment/date-requests/{request_id}/vote')
-    async def vote_date_change(room_id: str, request_id: str, body: DateChangeVote, user: User):
-        uid = user['uid']
-        room_for_member(room_id, user["uid"])
-        raise HTTPException(410, "날짜 변경 투표는 종료되었습니다.")
+        return {"room_id": room_id, "appointment": apply(db.transaction())}
 
     @router.get("/rooms/{room_id}/appointment")
     def get_confirmed(room_id: str, user: User):

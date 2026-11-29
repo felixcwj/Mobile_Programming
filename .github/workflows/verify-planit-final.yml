@@ -1,7 +1,7 @@
 name: Verify PlanIt main frontend
 on:
   push:
-    branches: [main]
+    branches: [main, main-1129]
     paths:
       - 'frontend/**'
       - '.github/workflows/verify-planit-final.yml'
@@ -33,7 +33,13 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Plan Preferences screen regression
         working-directory: frontend
-        run: flutter test test/room_conditions_screen_test.dart
+        run: flutter test test/room_conditions_screen_test.dart test/kakao_course_link_test.dart
       - name: Build Android debug APK
         working-directory: frontend
         run: flutter build apk --debug --dart-define=PLANIT_API_BASE_URL=https://planit-team-backend.vercel.app
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: planit-android-debug
+          path: frontend/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error

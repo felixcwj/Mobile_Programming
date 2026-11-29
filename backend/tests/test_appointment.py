@@ -13,6 +13,7 @@ class Snap:
     def __init__(self, ref):
         self.id = ref.path.split("/")[-1]
         self.exists = ref.path in ref.db.docs
+        self.update_time = None
         self.data = deepcopy(ref.db.docs.get(ref.path))
 
     def to_dict(self):
@@ -149,14 +150,13 @@ def test_date_change_updates_each_member_and_blocks_stale(setup_app):
     client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"})
     who["uid"] = "bob"
     proposal = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-20", "version": 1})
-    assert proposal.status_code == 200 and proposal.json()["proposal_created"]
+    assert proposal.status_code == 403
     assert db.docs["rooms/r1"]["confirmed_appointment"]["version"] == 1
     who["uid"] = "alice"
     changed = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-20", "version": 1})
     assert changed.status_code == 200, changed.text
     assert changed.json()["appointment"]["version"] == 2
     assert changed.json()["appointment"]["date"] == "2026-11-20"
-    assert changed.json()["recommendation_needs_refresh"] is True
     assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-25", "version": 1}).status_code == 409
     who["uid"] = "bob"
     events = client.get("/calendar/confirmed-appointments").json()["events"]
@@ -187,7 +187,6 @@ def test_date_availability_reports_unknown_and_conflicting_members(setup_app):
     data = response.json()
     assert data["available_count"] == 1
     assert data["all_available"] is False
-    assert data["requires_member_confirmation"] is True
     assert [member["status"] for member in data["members"]] == ["available", "missing"]
     db.docs["rooms/r1/preferences/bob"] = {"available_date": "2026-11-25"}
     data = client.get("/rooms/r1/appointment/date-availability", params={"date": "2026-11-20"}).json()
@@ -196,18 +195,12 @@ def test_date_availability_reports_unknown_and_conflicting_members(setup_app):
     assert client.get("/rooms/r1/appointment/date-availability", params={"date": "2026-11-20"}).status_code == 403
 
 
-def test_date_change_strict_mode_rejects_unavailable_members(setup_app):
+def test_owner_date_change_ignores_legacy_approval_query(setup_app):
     client, db, who = setup_app
     assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
-    db.docs["rooms/r1/preferences/alice"] = {"available_date": "2026-11-20"}
-    blocked = client.patch("/rooms/r1/appointment/date?require_all_available=true", json={"date": "2026-11-20", "version": 1})
-    assert blocked.status_code == 409, blocked.text
-    assert blocked.json()["detail"]["availability"]["available_count"] == 1
-    assert db.docs["rooms/r1"]["confirmed_appointment"]["version"] == 1
-    db.docs["rooms/r1/preferences/bob"] = {"available_date": "2026-11-20"}
+    db.docs["rooms/r1/preferences/bob"] = {"available_date": "2026-11-25"}
     response = client.patch("/rooms/r1/appointment/date?require_all_available=true", json={"date": "2026-11-20", "version": 1})
     assert response.status_code == 200, response.text
-    assert response.json()["availability"]["all_available"] is True
     assert response.json()["appointment"]["version"] == 2
 
 
@@ -216,43 +209,17 @@ def test_date_change_to_same_day_does_not_require_refresh(setup_app):
     client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"})
     response = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-15", "version": 1})
     assert response.status_code == 200, response.text
-    assert response.json()["recommendation_needs_refresh"] is False
     assert response.json()["appointment"]["version"] == 1
 
 
-def test_non_owner_date_change_requires_unanimous_approval_and_includes_notes(setup_app):
+def test_member_cannot_request_or_vote_on_a_date_change(setup_app):
     client, db, who = setup_app
-    assert client.post('/rooms/r1/appointment/confirm', json={'recommendation_revision': 'revision1'}).status_code == 200
-    who['uid'] = 'bob'
-    request = client.patch('/rooms/r1/appointment/date', json={
-        'date': '2026-11-22', 'version': 1,
-        'additional_notes': '조용한 카페 위주로, 계단 없는 곳 선호',
-    })
-    assert request.status_code == 200, request.text
-    req_id = request.json()['date_change_request']['request_id']
-    assert db.docs['rooms/r1']['confirmed_appointment']['date'] == '2026-11-15'
-    who['uid'] = 'alice'
-    approved = client.post(f'/rooms/r1/appointment/date-requests/{req_id}/vote', json={'approve': True})
-    assert approved.status_code == 200, approved.text
-    assert approved.json()['date_change_request']['status'] == 'approved'
-    assert approved.json()['recommendation_needs_refresh'] is True
-    assert db.docs['rooms/r1']['confirmed_appointment']['date'] == '2026-11-22'
-    assert db.docs['rooms/r1']['confirmed_appointment']['additional_notes'] == '조용한 카페 위주로, 계단 없는 곳 선호'
-    assert db.docs['users/bob/appointment_history/r1']['additional_notes'] == '조용한 카페 위주로, 계단 없는 곳 선호'
-    assert client.post(f'/rooms/r1/appointment/date-requests/{req_id}/vote', json={'approve': True}).status_code == 409
-
-
-def test_reject_date_request_preserves_existing_appointment(setup_app):
-    client, db, who = setup_app
-    client.post('/rooms/r1/appointment/confirm', json={'recommendation_revision': 'revision1'})
-    who['uid'] = 'bob'
-    request = client.patch('/rooms/r1/appointment/date', json={'date': '2026-11-25', 'version': 1})
-    req_id = request.json()['date_change_request']['request_id']
-    who['uid'] = 'alice'
-    rejected = client.post(f'/rooms/r1/appointment/date-requests/{req_id}/vote', json={'approve': False})
-    assert rejected.status_code == 200
-    assert rejected.json()['date_change_request']['status'] == 'rejected'
-    assert db.docs['rooms/r1']['confirmed_appointment']['version'] == 1
+    assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
+    who["uid"] = "bob"
+    response = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-22", "version": 1})
+    assert response.status_code == 403
+    assert client.post("/rooms/r1/appointment/date-requests/old/vote", json={"approve": True}).status_code == 404
+    assert db.docs["rooms/r1"]["confirmed_appointment"]["date"] == "2026-11-15"
 
 
 def test_owner_can_change_appointment_notes_immediately(setup_app):
@@ -265,7 +232,6 @@ def test_owner_can_change_appointment_notes_immediately(setup_app):
     assert revised.status_code == 200, revised.text
     assert revised.json()['appointment']['version'] == 2
     assert revised.json()['appointment']['additional_notes'] == '식당은 매운 음식 제외'
-    assert revised.json()['recommendation_needs_refresh'] is True
 
 
 def test_unconfirmed_room_schedule_visible_to_all_members(setup_app):
@@ -326,89 +292,15 @@ def test_confirmed_room_date_change_updates_member_calendar(setup_app):
     assert current[0]["version"] == 2
 
 
-def test_owner_date_change_attempts_ai_for_new_date(monkeypatch):
-    monkeypatch.setattr(appointment_routes.firestore, "transactional", lambda fn: fn)
-    db = FakeDB()
-    who = {"uid": "alice"}
-    attempts = []
-
-    def current_user():
-        return who
-
-    def constraints(room_id, uid):
-        return {"source_revision": "revision1"}
-
-    async def regenerate(room_id, uid):
-        current = db.docs["rooms/r1"]["confirmed_appointment"]
-        attempts.append((uid, current["date"]))
-        return {"plan": {"date": current["date"]}}
-
-    app = FastAPI()
-    app.include_router(appointment_routes.make_appointment_router(db, current_user, constraints, regenerate))
-    client = TestClient(app)
+def test_date_change_restores_only_matching_legacy_course(setup_app):
+    client, db, who = setup_app
     assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
-    changed = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-20", "version": 1})
-    assert changed.status_code == 200, changed.text
-    assert changed.json()["recommendation_status"] == "updated"
-    assert changed.json()["recommendation"]["plan"]["date"] == "2026-11-20"
-    assert attempts == [("alice", "2026-11-20")]
-    unchanged = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-20", "version": 2})
-    assert unchanged.status_code == 200
-    assert unchanged.json()["recommendation_status"] == "unchanged"
-    assert len(attempts) == 1
-
-
-def test_member_date_change_refreshes_ai_only_after_unanimous_approval(monkeypatch):
-    monkeypatch.setattr(appointment_routes.firestore, "transactional", lambda fn: fn)
-    db = FakeDB()
-    who = {"uid": "alice"}
-    attempts = []
-
-    def current_user():
-        return who
-
-    def constraints(room_id, uid):
-        return {"source_revision": "revision1"}
-
-    async def regenerate(room_id, uid):
-        attempts.append(db.docs["rooms/r1"]["confirmed_appointment"]["date"])
-        return {"plan": {"date": attempts[-1]}}
-
-    app = FastAPI()
-    app.include_router(appointment_routes.make_appointment_router(db, current_user, constraints, regenerate))
-    client = TestClient(app)
-    assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
-    who["uid"] = "bob"
-    proposal = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-22", "version": 1})
-    request_id = proposal.json()["date_change_request"]["request_id"]
-    assert attempts == []
-    assert db.docs["rooms/r1"]["confirmed_appointment"]["date"] == "2026-11-15"
-    who["uid"] = "alice"
-    vote = client.post(f"/rooms/r1/appointment/date-requests/{request_id}/vote", json={"approve": True})
-    assert vote.status_code == 200, vote.text
-    assert vote.json()["recommendation_status"] == "updated"
-    assert attempts == ["2026-11-22"]
-
-
-def test_ai_outage_does_not_undo_approved_date(monkeypatch):
-    monkeypatch.setattr(appointment_routes.firestore, "transactional", lambda fn: fn)
-    db = FakeDB()
-
-    def current_user():
-        return {"uid": "alice"}
-
-    def constraints(room_id, uid):
-        return {"source_revision": "revision1"}
-
-    async def regenerate(room_id, uid):
-        raise HTTPException(503, "AI 서비스에 연결할 수 없습니다.")
-
-    app = FastAPI()
-    app.include_router(appointment_routes.make_appointment_router(db, current_user, constraints, regenerate))
-    client = TestClient(app)
-    assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
-    response = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-23", "version": 1})
-    assert response.status_code == 200
-    assert response.json()["recommendation_status"] == "failed"
-    assert response.json()["recommendation_needs_refresh"] is True
-    assert db.docs["rooms/r1"]["confirmed_appointment"]["date"] == "2026-11-23"
+    appointment = db.docs["rooms/r1"]["confirmed_appointment"]
+    stops = appointment.pop("course")
+    response = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-22", "version": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["appointment"]["course"] == stops
+    assert not appointment_routes._confirmed_course(
+        {"recommendation_revision": "old", "date": "2026-11-15"},
+        db.docs["rooms/r1/recommendations/latest"],
+    )

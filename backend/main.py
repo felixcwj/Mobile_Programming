@@ -29,6 +29,8 @@ from pydantic import BaseModel, Field, EmailStr, model_validator
 from datetime import date
 from google.api_core.exceptions import GoogleAPICallError
 import asyncio
+from collections import OrderedDict
+from time import monotonic
 from uuid import uuid4
 
 load_dotenv()
@@ -227,7 +229,7 @@ def current_user(
 
 from mypage_routes import make_mypage_router
 from calendar_routes import make_calendar_router
-from appointment_routes import make_appointment_router
+from appointment_routes import _confirmed_course, make_appointment_router
 
 app.include_router(make_mypage_router(db, current_user, nickname_key, firebase_password_login))
 app.include_router(make_calendar_router(db, current_user))
@@ -639,7 +641,9 @@ async def save_preferences(
             result["recommendation_status"] = "updated"
         except HTTPException as exc:
             # 조건 자체는 저장되어야 한다. 실패·미완료를 명확하게 알려준다.
-            result["recommendation_status"] = "pending" if exc.status_code == 409 else "failed"
+            result["recommendation_status"] = (
+                "pending" if isinstance(exc.detail, dict) and exc.detail.get("missing_uids") else "failed"
+            )
             result["recommendation_error"] = exc.detail
     elif changed:
         result["recommendation_status"] = "stale"
@@ -824,6 +828,8 @@ def _matches_region(query: str, place_name: str, *, station: bool = False) -> bo
     actual = _normalized_region(place_name)
     if not wanted or not actual:
         return False
+    if station:
+        actual = re.sub(r"(?:[0-9]+호선|경의중앙선|공항철도|수인분당선|신분당선)$", "", actual)
     if actual == wanted:
         return True
     if station and (actual == wanted + "역" or actual == wanted + "입구역"):
@@ -835,7 +841,8 @@ def _matches_region(query: str, place_name: str, *, station: bool = False) -> bo
 _REGION_ALIASES = {
     "jamsil": "잠실", "jamsil station": "잠실역", "jamsil-dong": "잠실동",
     "seoul": "서울", "gangnam": "강남", "gangnam station": "강남역",
-    "hongdae": "홍대", "hongik university station": "홍대입구역",
+    "홍대": "홍대입구역", "홍대입구": "홍대입구역", "hongdae": "홍대입구역",
+    "hongdae station": "홍대입구역", "hongik university station": "홍대입구역",
     "seongsu": "성수", "seongsu station": "성수역", "itaewon": "이태원",
     "yeouido": "여의도", "myeongdong": "명동", "sinchon": "신촌",
     "jongno": "종로", "songpa": "송파", "busan": "부산", "incheon": "인천",
@@ -878,13 +885,27 @@ async def _resolve_romanized_region(query: str) -> str | None:
     return None
 
 
+_region_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+
+
 async def _lookup_supported_region(query: str) -> dict | None:
     normalized = _normalize_region(query)
+    key = _normalized_region(normalized)
+    cached = _region_cache.get(key)
+    if cached and cached[0] > monotonic():
+        _region_cache.move_to_end(key)
+        return dict(cached[1])
     result = await _lookup_kakao_region(normalized)
+    if result is None:
+        korean = await _resolve_romanized_region(normalized)
+        if korean:
+            result = await _lookup_kakao_region(_normalize_region(korean))
     if result is not None:
-        return result
-    korean = await _resolve_romanized_region(normalized)
-    return await _lookup_kakao_region(korean) if korean else None
+        _region_cache[key] = (monotonic() + 900, dict(result))
+        _region_cache.move_to_end(key)
+        if len(_region_cache) > 256:
+            _region_cache.popitem(last=False)
+    return result
 
 
 async def _lookup_kakao_region(query: str) -> dict | None:
@@ -933,7 +954,7 @@ async def _lookup_kakao_region(query: str) -> dict | None:
         name = place.get('name', '')
         is_station = any(part in category for part in ('지하철', '전철', '철도역'))
         if is_station and _matches_region(query, name, station=True):
-            return {'name': name, 'latitude': place['latitude'],
+            return {'name': re.sub(r'\s+(?:[0-9]+호선|경의중앙선|공항철도)$', '', name), 'latitude': place['latitude'],
                     'longitude': place['longitude'], 'method': 'kakao_station'}
     return None
 
@@ -1010,6 +1031,7 @@ def _collect_constraints(room_id: str, uid: str) -> dict:
         'end_time': end.strftime('%H:%M'),
         'budget_per_person': budget,
         'member_count': len(members),
+        'availability': dict(zip(members, zip(starts, ends))),
         'meeting_mode': 'middle',
         'meeting_region': None,
         'preferences': [
@@ -1091,7 +1113,13 @@ async def _select_meeting_area(conditions: dict) -> dict:
                 'note': '참여자가 선택한 국내 만남 지역'}
 
     regions = [p['region'] for p in conditions['preferences']]
-    origins = await asyncio.gather(*[_require_supported_region(r) for r in regions])
+    unique = dict.fromkeys(_normalize_region(region) for region in regions)
+    resolved = dict(zip(unique, await asyncio.gather(*[
+        _require_supported_region(region) for region in unique
+    ])))
+    origins = [resolved[_normalize_region(region)] for region in regions]
+    if len(unique) == 1:
+        return {**origins[0], 'method': 'preferred_region_fairness'}
     latitude = sum(o['latitude'] for o in origins) / len(origins)
     longitude = sum(o['longitude'] for o in origins) / len(origins)
     stations = await _kakao_search(
@@ -1158,6 +1186,14 @@ async def _candidate_places(conditions: dict) -> list[dict]:
                 found.setdefault(place['place_id'], place)
         if len(found) >= 60:
             break
+    if not found:
+        for keyword in ('카페', '음식점'):
+            for place in await _kakao_search(
+                keyword, size=15, longitude=area['longitude'],
+                latitude=area['latitude'], radius=3000,
+            ):
+                if _distance_km(area, place) <= 3:
+                    found.setdefault(place['place_id'], place)
     if not found:
         raise HTTPException(422, '선택된 만남 지역 주변에서 장소 후보를 찾지 못했습니다.')
     return list(found.values())[:60]
@@ -1228,6 +1264,11 @@ def _check_and_enrich(plan: VerifiedCoursePlan, conditions: dict, candidates: li
             raise ValueError('같은 장소가 중복 추천됐습니다.')
         if stop.start_time < previous_end or stop.end_time > window_end:
             raise ValueError('추천 일정이 공통 시간대를 벗어났습니다.')
+        availability = conditions.get('availability', {})
+        attendees = [uid for uid, (start, end) in availability.items()
+                     if start <= stop.start_time and stop.end_time <= end]
+        if availability and not attendees:
+            raise ValueError('해당 시간에 참여 가능한 사람이 없는 장소가 포함되었습니다.')
         used_ids.add(stop.place_id)
         previous_end = stop.end_time
         total += stop.estimated_cost
@@ -1237,6 +1278,7 @@ def _check_and_enrich(plan: VerifiedCoursePlan, conditions: dict, candidates: li
             'end_time': stop.end_time.strftime('%H:%M'),
             'activity': stop.activity,
             'estimated_cost': stop.estimated_cost,
+            'attendee_uids': attendees,
         })
     if total > conditions['budget_per_person']:
         raise ValueError('추천 비용이 예산을 초과했습니다.')
@@ -1339,7 +1381,21 @@ def _verified_kakao_fallback(conditions: dict, candidates: list[dict]) -> dict:
         _distance_km(area, place),
         str(place.get('place_id', '')),
     ))
-    limit = min(len(candidates), 3, max(1, available_minutes // 65))
+    windows = list(conditions.get('availability', {}).values()) or [(start, end)]
+    ranges = sorted((max(start_min, a.hour * 60 + a.minute),
+                     min(end_min, b.hour * 60 + b.minute)) for a, b in windows)
+    cursor = start_min
+    slots = []
+    for left, right in ranges:
+        left = max(left, cursor)
+        while right - left >= 15 and len(slots) < 3:
+            length = min(55, right - left)
+            slots.append((left, left + length))
+            cursor = left + length + 10
+            left = cursor
+    if not slots:
+        raise HTTPException(409, '참여 가능한 시간이 15분 이상 필요합니다.')
+    limit = min(len(candidates), len(slots))
     chosen = []
     for target in required:
         eligible = [p for p in ranked_places if p['place_id'] not in {
@@ -1366,29 +1422,19 @@ def _verified_kakao_fallback(conditions: dict, candidates: list[dict]) -> dict:
         raise HTTPException(422, '추천할 수 있는 실제 장소가 없습니다.')
 
     count = len(chosen)
-    gap = 10
-    slot_minutes = max(1, (available_minutes - gap * (count - 1)) // count)
-    if slot_minutes < 15 and count > 1:
-        chosen = chosen[:1]
-        count = 1
-        slot_minutes = available_minutes
     budget = max(0, int(conditions['budget_per_person']))
     # Unverified placeholder estimates are deliberately conservative and
     # clearly labeled. Never imply Kakao supplies actual menu/ticket prices.
     estimated_cost = min(5000, budget // count) if count else 0
-    minutes = start_min
     stops = []
-    for place, activity in chosen:
-        next_minute = min(end_min, minutes + slot_minutes)
-        def t(value):
-            return clock_time(value // 60, value % 60)
+    for ((place, activity), (minutes, next_minute)) in zip(chosen, slots):
         stops.append(VerifiedCourseStop(
-            start_time=t(minutes), end_time=t(next_minute),
+            start_time=clock_time(minutes // 60, minutes % 60),
+            end_time=clock_time(next_minute // 60, next_minute % 60),
             place_id=place['place_id'],
             activity=activity or '장소 탐방',
             estimated_cost=estimated_cost,
         ))
-        minutes = next_minute + gap
 
     plan = VerifiedCoursePlan(
         title='실제 장소 기반 약속 코스',
@@ -1418,7 +1464,7 @@ async def _openrouter_course(conditions: dict, candidates: list[dict], *, includ
                              for item in conditions.get('shared_decisions', [])],
     }
     input_data = {
-        'conditions': conditions,
+        'conditions': {key: value for key, value in conditions.items() if key != 'availability'},
         'candidate_places': [
             {'place_id': p['place_id'], 'name': p['name'], 'address': p['address'],
              'category': p['category'], 'latitude': p['latitude'], 'longitude': p['longitude']}
@@ -1957,9 +2003,13 @@ async def get_recommendation(
     if not snap.exists:
         raise HTTPException(404, '아직 추천 코스가 없습니다.')
     result = snap.to_dict() or {}
-    if confirmed and (result.get('plan') or {}).get('stops'):
-        result['is_stale'] = False
-        return result
+    if confirmed:
+        stops = _confirmed_course(confirmed, result)
+        if not stops:
+            raise HTTPException(404, '확정 당시 코스 기록을 찾을 수 없습니다.')
+        return {'room_id': room_id, 'is_stale': False, 'plan': {
+            'date': confirmed.get('date'), 'stops': stops,
+        }}
     try:
         current = await asyncio.to_thread(_collect_constraints, room_id, user['uid'])
         result['is_stale'] = result.get('source_revision') != current['source_revision']
@@ -1999,139 +2049,4 @@ async def change_meeting_setting(
     raise HTTPException(410, '만남 지역은 참여자 조건을 모아 추천에서 결정합니다.')
 
 
-# -------------------- Room-wide decisions (instant / unanimous approval) --------------------
-
-class RoomDecisionRequest(BaseModel):
-    mode: Literal['instant', 'approval'] = 'approval'  # accepted for old Flutter clients
-    change_type: Literal['replace', 'add', 'notes'] = 'replace'
-    from_activity: str | None = Field(default=None, max_length=40)
-    to_activity: str | None = Field(default=None, max_length=40)
-    additional_notes: str = Field(default='', max_length=1000, description='일정 수정에 반영할 자유 서술 기타 사항')
-
-    @model_validator(mode='after')
-    def validate_change(self):
-        self.to_activity = (self.to_activity or '').strip() or None
-        self.from_activity = (self.from_activity or '').strip() or None
-        self.additional_notes = self.additional_notes.strip()
-        if self.change_type == 'notes':
-            if not self.additional_notes:
-                raise ValueError('기타 사항을 입력하세요.')
-        elif not self.to_activity:
-            raise ValueError('변경할 활동을 입력하세요.')
-        if self.change_type == 'replace' and not self.from_activity:
-            raise ValueError('교체할 기존 활동(from_activity)을 입력하세요.')
-        if self.from_activity and self.to_activity and self.from_activity.casefold() == self.to_activity.casefold():
-            raise ValueError('변경 전후 활동이 동일합니다.')
-        return self
-
-
-def _pref_revision(pref: dict) -> str:
-    """Stable content fingerprint; excludes volatile timestamps."""
-    keys = ('budget', 'region', 'available_date',
-            'start_time', 'end_time', 'activities', 'additional_notes')
-    return hashlib.sha256(json.dumps({key: pref.get(key) for key in keys}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-
-
-def _new_change_proposal(decision_id: str, room: dict, uid: str, change_type: str, details: dict) -> dict:
-    members = list(room.get('member_uids', []))
-    if uid not in members:
-        raise HTTPException(403, '현재 방 참가자만 변경을 요청할 수 있습니다.')
-    now = datetime.now(timezone.utc)
-    return {
-        'decision_id': decision_id, 'mode': 'approval', 'change_type': change_type,
-        'created_by': uid, 'created_at': now, 'approved_at': None,
-        'status': 'pending', 'voters': members, 'votes': {uid: True}, **details,
-    }
-
-
-class DecisionVoteRequest(BaseModel):
-    approve: bool
-
-
-async def _refresh_after_decision(room_id: str, uid: str, result: dict):
-    try:
-        result['recommendation'] = await _regenerate_room(room_id, uid)
-        result['recommendation_status'] = 'updated'
-    except HTTPException as exc:
-        # Decision is committed independently of AI success.
-        result['recommendation_status'] = 'pending' if exc.status_code == 409 else 'failed'
-        result['recommendation_error'] = exc.detail
-    return result
-
-
-@app.post('/rooms/{room_id}/decisions', status_code=201, tags=['Decisions'])
-async def propose_room_decision(
-    room_id: str, body: RoomDecisionRequest,
-    user: Annotated[dict, Depends(current_user)],
-):
-    room = _member_room(room_id, user['uid'])
-    raise HTTPException(410, '참여자 변경 요청은 종료되었습니다.')
-
-
-@firestore.transactional
-def _cast_decision_vote(tx, room_ref, decision_ref, uid: str, approve: bool):
-    room_snap = room_ref.get(transaction=tx)
-    snap = decision_ref.get(transaction=tx)
-    if not room_snap.exists or uid not in (room_snap.to_dict() or {}).get('member_uids', []):
-        raise HTTPException(403, '현재 방 참여자만 투표할 수 있습니다.')
-    if not snap.exists:
-        raise HTTPException(404, '변경 제안을 찾을 수 없습니다.')
-    decision = snap.to_dict() or {}
-    if decision.get('status') != 'pending':
-        raise HTTPException(409, '이미 확정되거나 거절된 제안입니다.')
-    voters = decision.get('voters', [])
-    # Freeze voting electorate; membership change requires a new proposal.
-    if set(voters) != set((room_snap.to_dict() or {}).get('member_uids', [])):
-        raise HTTPException(409, '참여자 구성이 변경되어 제안을 다시 등록해야 합니다.')
-    if uid not in voters:
-        raise HTTPException(403, '투표 대상자가 아닙니다.')
-    votes = dict(decision.get('votes', {}))
-    votes[uid] = approve
-    if not approve:
-        new_status = 'rejected'
-    elif all(votes.get(v) is True for v in voters):
-        new_status = 'approved'
-    else:
-        new_status = 'pending'
-    updates = {'votes': votes, 'status': new_status}
-    if new_status == 'approved':
-        updates['approved_at'] = datetime.now(timezone.utc)
-    if new_status == 'approved' and decision.get('change_type') == 'preference_update':
-        pref_ref = room_ref.collection('preferences').document(decision['created_by'])
-        pref_snap = pref_ref.get(transaction=tx)
-        if not pref_snap.exists or _pref_revision(pref_snap.to_dict() or {}) != decision.get('base_preference_revision'):
-            raise HTTPException(409, '제안 이후 조건이 변경되었습니다. 새로운 수정안을 제출하세요.')
-        tx.set(pref_ref, decision['proposed_preferences'])
-    if new_status == 'approved' and decision.get('change_type') == 'meeting_update':
-        live_room = room_snap.to_dict() or {}
-        if (live_room.get('meeting_mode', 'middle') != decision.get('base_meeting_mode') or
-                live_room.get('meeting_region') != decision.get('base_meeting_region')):
-            raise HTTPException(409, '제안 이후 만남 지역 설정이 변경되었습니다. 새 수정안을 제출하세요.')
-        tx.update(room_ref, {'meeting_mode': decision['meeting_mode'],
-                             'meeting_region': decision.get('meeting_region'),
-                             'updated_at': datetime.now(timezone.utc)})
-    tx.update(decision_ref, updates)
-    decision.update(updates)
-    return decision
-
-
-@app.post('/rooms/{room_id}/decisions/{decision_id}/vote', tags=['Decisions'])
-async def vote_room_decision(
-    room_id: str, decision_id: str, body: DecisionVoteRequest,
-    user: Annotated[dict, Depends(current_user)],
-):
-    _member_room(room_id, user['uid'])
-    raise HTTPException(410, '변경 요청 투표는 종료되었습니다.')
-
-
-@app.get('/rooms/{room_id}/decisions', tags=['Decisions'])
-def list_room_decisions(
-    room_id: str, user: Annotated[dict, Depends(current_user)],
-):
-    room = _member_room(room_id, user['uid'])
-    decisions = [d.to_dict() or {} for d in room.reference.collection('shared_decisions').stream()]
-    decisions.sort(key=lambda d: d.get('created_at') or datetime.min.replace(tzinfo=timezone.utc),
-                   reverse=True)
-    return {'room_id': room_id, 'decisions': decisions}
-
-app.include_router(make_appointment_router(db, current_user, _collect_constraints, _regenerate_room))
+app.include_router(make_appointment_router(db, current_user, _collect_constraints))

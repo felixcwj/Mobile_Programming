@@ -50,6 +50,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final RoomsController _roomsController;
   bool _creatingRoom = false;
   bool _loadingRemote = false;
+  bool _roomListFailed = false;
   late bool _initialLoading;
   Timer? _syncTimer;
   bool _syncingRooms = false;
@@ -68,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       try {
         await _roomsController.refresh(onlyIfChanged: true);
         _syncDelaySeconds = 15;
+        if (mounted && _roomListFailed) setState(() => _roomListFailed = false);
       } catch (_) {
         _syncDelaySeconds = (_syncDelaySeconds * 2).clamp(15, 60).toInt();
       } finally {
@@ -136,16 +138,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _loadingRemote = true;
     try {
       await _roomsController.refresh();
-      if (!mounted) return;
-      await _calendarController.refreshRemote();
+      if (mounted && _roomListFailed) setState(() => _roomListFailed = false);
     } on PlanitApiException catch (e) {
-      if (mounted) _showMessage(displayError(context, e));
+      if (mounted) {
+        setState(() => _roomListFailed = true);
+        _showMessage(displayError(context, e));
+      }
     } catch (_) {
-      if (mounted) _showMessage(l10n(context).couldNotLoadServerDataPleaseTry);
+      if (mounted) {
+        setState(() => _roomListFailed = true);
+        _showMessage(l10n(context).couldNotLoadServerDataPleaseTry);
+      }
     } finally {
       _loadingRemote = false;
       if (mounted && _initialLoading) setState(() => _initialLoading = false);
     }
+    if (mounted) await _refreshCalendar();
   }
 
   Future<void> _logout() async {
@@ -183,6 +191,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _openCalendar({DateTime? initialDate}) {
+    if (_roomsController.online) unawaited(_refreshCalendar());
+
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => CalendarScreen(
@@ -192,6 +202,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  Future<void> _refreshCalendar() async {
+    try {
+      await _calendarController.refreshRemote();
+    } on PlanitApiException catch (error) {
+      if (mounted) _showMessage(displayError(context, error));
+    }
   }
 
   void _openEntry(CalendarEntry entry) {
@@ -473,6 +491,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         child: HomeDashboard(
                           loadingTasks: _initialLoading,
+                          onRetryTasks: _roomListFailed ? _loadRemote : null,
                           controller: _calendarController,
                           now: DateTime.now(),
                           onOpenEntry: _openEntry,

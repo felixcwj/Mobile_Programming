@@ -152,6 +152,8 @@ class RoomDetailScreen extends StatelessWidget {
         return const SizedBox.shrink();
       }
       final room = controller.room(roomId);
+      final korean = Localizations.localeOf(context).languageCode == 'ko';
+      final issue = controller.recommendationIssue(roomId);
       final ownMembers = room.members.where((member) => member.isSelf);
       final me = ownMembers.isEmpty ? null : ownMembers.first;
       return RoomPageScaffold(
@@ -250,6 +252,29 @@ class RoomDetailScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 18),
+              if (controller.hasRoomLoadError(roomId))
+                TextButton(
+                  onPressed: () async {
+                    try {
+                      await controller.refresh();
+                    } on PlanitApiException catch (error) {
+                      if (context.mounted) {
+                        showPlanitNotice(context, Text(displayError(context, error)));
+                      }
+                    }
+                  },
+                  child: Text(korean ? '방 정보를 다시 불러오기' : 'Reload room'),
+                ),
+              if (controller.online && room.status == RoomStatus.confirmed && room.course.isEmpty)
+                Text(korean ? '확정 당시 코스 기록을 불러올 수 없습니다.' : 'The original confirmed itinerary is unavailable.'),
+              if (controller.online && room.status != RoomStatus.confirmed && room.course.isEmpty)
+                Text(issue != null
+                    ? displayError(context, issue)
+                    : room.date == null
+                        ? (korean ? '방장이 약속 날짜를 설정하면 조건을 입력할 수 있어요.' : 'Waiting for the host to set the date.')
+                        : !room.allSubmitted
+                            ? (korean ? '다른 참여자의 조건 입력을 기다리고 있어요.' : 'Waiting for all participants to submit their preferences.')
+                            : (korean ? '아래 버튼에서 추천을 생성할 수 있어요.' : 'Use the button below to generate an itinerary.')),
               if (me != null) ...[
                 if (controller.online)
                   Padding(

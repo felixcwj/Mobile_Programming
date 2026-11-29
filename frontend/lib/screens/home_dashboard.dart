@@ -46,6 +46,7 @@ class HomeDashboard extends StatelessWidget {
     required this.onCreatePlan,
     required this.onChooseDday,
     this.loadingTasks = false,
+    this.onRetryTasks,
   });
 
   final CalendarController controller;
@@ -55,6 +56,7 @@ class HomeDashboard extends StatelessWidget {
   final VoidCallback onCreatePlan;
   final VoidCallback onChooseDday;
   final bool loadingTasks;
+  final VoidCallback? onRetryTasks;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -133,6 +135,13 @@ class HomeDashboard extends StatelessWidget {
                           child: Center(child: PlanitLoading(
                             message: Localizations.localeOf(context).languageCode == 'ko' ? '로딩중...' : 'Loading...',
                           )),
+                        )
+                      : tasks.isEmpty && onRetryTasks != null
+                      ? TextButton(
+                          onPressed: onRetryTasks,
+                          child: Text(Localizations.localeOf(context).languageCode == 'ko'
+                              ? 'To do를 다시 불러오기'
+                              : 'Reload To do'),
                         )
                       : tasks.isEmpty
                       ? Padding(

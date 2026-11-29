@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../l10n/planit_l10n.dart';
@@ -37,6 +39,28 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
   final _end = TextEditingController(text: '18:00');
   late DateTime _date;
   bool _saving = false;
+  String? _verifiedRegion;
+  Timer? _regionDebounce;
+
+  void _suggestRegion(String value) {
+    _regionDebounce?.cancel();
+    setState(() => _verifiedRegion = null);
+    final query = value.trim();
+    final service = widget.controller.api;
+    if (query.length < 2 || service == null) return;
+    _regionDebounce = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        final response = await service.validateRegion(query);
+        final name = response['resolved_region'];
+        if (mounted && _region.text.trim() == query &&
+            response['valid'] == true && name is String && name != query) {
+          setState(() => _verifiedRegion = name);
+        }
+      } on PlanitApiException {
+        return;
+      }
+    });
+  }
   bool _loadingSaved = true;
   String? _loadError;
 
@@ -113,6 +137,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
 
   @override
   void dispose() {
+    _regionDebounce?.cancel();
     for (final c in [_region, _budget, _activities, _notes, _start, _end]) {
       c.dispose();
     }
@@ -166,9 +191,12 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
         notes: _notes.text.trim(),
       );
       if (!mounted) return;
+      final issue = widget.controller.recommendationIssue(widget.roomId);
       showPlanitNotice(
         context,
-        Text(l10n(context).planPreferencesSaved),
+        Text(issue == null
+            ? l10n(context).planPreferencesSaved
+            : '${l10n(context).planPreferencesSaved} ${displayError(context, issue)}'),
       );
       Navigator.pop(context, true);
     } on PlanitApiException catch (e) {
@@ -386,6 +414,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                           TextFormField(
                             key: const ValueKey('condition-region'),
                             controller: _region,
+                            onChanged: _suggestRegion,
                             maxLength: 100,
                             maxLengthEnforcement: MaxLengthEnforcement
                                 .truncateAfterCompositionEnds,
@@ -398,6 +427,15 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                                 ? l10n(context).enterAnArea
                                 : null,
                           ),
+                          if (_verifiedRegion case final region?)
+                            ActionChip(
+                              avatar: const Icon(Icons.place_outlined, size: 16),
+                              label: Text(region),
+                              onPressed: () {
+                                _region.text = region;
+                                _suggestRegion(region);
+                              },
+                            ),
                           const SizedBox(height: 12),
                           TextFormField(
                             key: const ValueKey('condition-budget'),

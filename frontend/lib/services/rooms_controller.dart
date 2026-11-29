@@ -183,6 +183,10 @@ class RoomsController extends ChangeNotifier {
   }
   /// Recover authoritative shared rooms and appointments after every login.
   String? _roomListRevision;
+  final _recommendationIssues = <String, PlanitApiException>{};
+  final _failedRoomIds = <String>{};
+  PlanitApiException? recommendationIssue(String id) => _recommendationIssues[id];
+  bool hasRoomLoadError(String id) => _failedRoomIds.contains(id);
 
   Future<void> refresh({bool onlyIfChanged = false}) async {
     final service = api;
@@ -215,6 +219,7 @@ class RoomsController extends ChangeNotifier {
     }
     final uid = service.currentUserId;
     final restored = <PlanRoom>[];
+    final failedRooms = <String>{};
     for (final item in list) {
       final id = item['room_id']?.toString() ?? '';
       if (id.isEmpty) continue;
@@ -227,6 +232,7 @@ class RoomsController extends ChangeNotifier {
           final memberId = raw['uid']?.toString() ?? '';
           final nickname = (raw['nickname'] ?? '').toString().trim();
           members.add(RoomMember(
+            uid: memberId,
             name: nickname.isNotEmpty ? nickname : memberId == uid ? '나' : '참여자 ${members.length + 1}',
             isSelf: memberId == uid,
             isOwner: memberId == owners[id],
@@ -267,6 +273,8 @@ class RoomsController extends ChangeNotifier {
                   title: (stop['name'] ?? stop['activity'] ?? '').toString(),
                   description: '${stop['activity'] ?? ''} · ${stop['address'] ?? ''}',
                   placeId: stop['place_id']?.toString(),
+                  attendeeUids: (stop['attendee_uids'] as List? ?? [])
+                      .whereType<String>().toList(growable: false),
                 ));
               }
               final revision = recommendation['source_revision'];
@@ -295,7 +303,23 @@ class RoomsController extends ChangeNotifier {
           recommendationSource: recommendationSource,
         ));
       } on PlanitApiException {
-        rethrow;
+        failedRooms.add(id);
+        final index = _rooms.indexWhere((room) => room.id == id);
+        if (index >= 0) {
+          restored.add(_rooms[index]);
+          final owner = _roomOwners[id];
+          final previousRevision = _revisions[id];
+          if (owner != null) owners[id] = owner;
+          if (previousRevision != null) revisions[id] = previousRevision;
+        } else {
+          restored.add(PlanRoom(
+            id: id,
+            title: (item['title'] ?? '새 약속방').toString(),
+            inviteCode: (item['invite_code'] ?? '').toString(),
+            region: '지역 미정',
+            members: const [],
+          ));
+        }
       }
     }
     if (_disposed || generation != _refreshGeneration) return;
@@ -315,7 +339,10 @@ class RoomsController extends ChangeNotifier {
     _roomCreationChanges.removeWhere((_, revision) => revision < generation);
     _revisions..clear()..addAll(revisions);
     _roomOwners..clear()..addAll(owners);
-    _roomListRevision = revision;
+    _failedRoomIds..clear()..addAll(failedRooms);
+    _roomListRevision = failedRooms.isEmpty ? revision : null;
+    final visibleIds = restored.map((room) => room.id).toSet();
+    _recommendationIssues.removeWhere((id, _) => !visibleIds.contains(id));
     _rooms..clear()..addAll(restored);
     logRoomCreation('room refresh applied count=${_rooms.length}');
     notifyListeners();
@@ -427,16 +454,12 @@ class RoomsController extends ChangeNotifier {
   }) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
-    final valid = await service.validateRegion(region.trim());
-    if (valid['valid'] != true) {
-      throw const PlanitApiException('지도에서 확인할 수 없는 국내 지역입니다.');
-    }
     final dateText = '${date.year.toString().padLeft(4, '0')}-'
         '${date.month.toString().padLeft(2, '0')}-'
         '${date.day.toString().padLeft(2, '0')}';
     final result = await service.request('POST',
         '/rooms/${Uri.encodeComponent(roomId)}/preferences', body: {
-      'region': valid['resolved_region'] ?? region.trim(),
+      'region': region.trim(),
       'available_date': dateText,
       'start_time': start,
       'end_time': end,
@@ -444,8 +467,18 @@ class RoomsController extends ChangeNotifier {
       'activities': activities,
       'additional_notes': notes,
     }, timeout: const Duration(seconds: 180));
-    await refresh();
-    return result['proposal_created'] == true;
+    final error = result['recommendation_error'];
+    if (result['recommendation_status'] == 'failed' && error is String) {
+      _recommendationIssues[roomId] = PlanitApiException(error, isServerMessage: true);
+    } else {
+      _recommendationIssues.remove(roomId);
+    }
+    try {
+      await refresh();
+    } on PlanitApiException {
+      notifyListeners();
+    }
+    return false;
   }
 
   Future<void> recommendRemote(String roomId) async {
@@ -458,14 +491,18 @@ class RoomsController extends ChangeNotifier {
       await service.request('POST',
           '/rooms/${Uri.encodeComponent(roomId)}/recommend',
           timeout: const Duration(seconds: 180));
+      _recommendationIssues.remove(roomId);
       await refresh();
+    } on PlanitApiException catch (error) {
+      _recommendationIssues[roomId] = error;
+      rethrow;
     } finally {
       _recommending.remove(roomId);
       if (!_disposed) notifyListeners();
     }
   }
 
-  Future<bool> changeConfirmedDateRemote(String roomId, DateTime date) async {
+  Future<void> changeConfirmedDateRemote(String roomId, DateTime date) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
     final latest = await service.request('GET',
@@ -478,12 +515,11 @@ class RoomsController extends ChangeNotifier {
     final day = '${date.year.toString().padLeft(4, '0')}-'
         '${date.month.toString().padLeft(2, '0')}-'
         '${date.day.toString().padLeft(2, '0')}';
-    final result = await service.request('PATCH',
+    await service.request('PATCH',
         '/rooms/${Uri.encodeComponent(roomId)}/appointment/date',
         body: {'date': day, 'version': version},
         timeout: const Duration(seconds: 180));
     await refresh();
-    return result['proposal_created'] == true;
   }
 
   Future<void> leaveRemote(String roomId) async {
