@@ -19,6 +19,7 @@ class HomePlanTask {
   static List<HomePlanTask> forRooms(List<PlanRoom> rooms, DateTime now) {
     final tasks = <HomePlanTask>[];
     for (final room in rooms) {
+      if (room.status == RoomStatus.confirmed) continue;
       if (room.date != null &&
           calendarDay(room.date!).isBefore(calendarDay(now))) {
         continue;
