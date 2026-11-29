@@ -170,6 +170,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
   }
 
   bool _submitting = false;
+  late final _eventId = widget.event?.id ?? widget.controller.newEventId();
 
   Future<void> _save() async {
     if (_submitting || !_formKey.currentState!.validate()) return;
@@ -177,7 +178,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
     try {
       await widget.controller.saveRemote(
         CalendarEvent(
-          id: widget.event?.id ?? widget.controller.newEventId(),
+          id: _eventId,
           title: _title.text.trim(),
           start: _start,
           end: _end,

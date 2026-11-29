@@ -157,6 +157,8 @@ class SignupRequest(BaseModel):
     def check(self):
         if self.nickname != self.nickname.strip():
             raise ValueError("닉네임 앞뒤에 공백을 사용할 수 없습니다.")
+        if not self.password.strip():
+            raise ValueError("비밀번호를 공백으로만 입력할 수 없습니다.")
         if self.password != self.password_confirm:
             raise ValueError("비밀번호가 일치하지 않습니다.")
         if self.profile_photo is not None:
@@ -410,9 +412,13 @@ from room_identity import build_room_identity
 class CreateRoomRequest(BaseModel):
     title: str | None = Field(default=None, max_length=30)
     max_members: int = Field(default=3, ge=2, le=MAX_ROOM_MEMBERS)
+    request_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{40}$')
+    starts_at: datetime | None = None
 
     @model_validator(mode="after")
     def validate_title(self):
+        if self.starts_at is not None and self.starts_at.utcoffset() is None:
+            raise ValueError("약속 시작 시각에는 시간대 정보가 필요합니다.")
         self.title = (self.title or "").strip() or "새 약속방"
         return self
 
@@ -476,17 +482,32 @@ def _member_room(room_id: str, uid: str):
 
 
 @firestore.transactional
-def _create_room_tx(tx, room_ref, invite_ref, payload):
+def _create_room_tx(tx, room_ref, invite_ref, payload, receipt_ref=None):
+    if receipt_ref is not None:
+        receipt = receipt_ref.get(transaction=tx)
+        if receipt.exists:
+            return receipt.to_dict()
     if invite_ref.get(transaction=tx).exists:
-        return False
+        return None
+    response = {
+        "message": "약속 방을 생성했습니다.",
+        "room_id": room_ref.id,
+        "invite_code": payload["invite_code"],
+        "schedule_version": (payload.get("room_schedule") or {}).get("version", 0),
+    }
     tx.create(room_ref, payload)
     tx.create(invite_ref, {"room_id": room_ref.id})
-    return True
+    if receipt_ref is not None:
+        tx.create(receipt_ref, response)
+    return response
 
 
 @app.post("/rooms", status_code=status.HTTP_201_CREATED, tags=["Rooms"])
 def create_room(body: CreateRoomRequest, user: Annotated[dict, Depends(current_user)]):
     uid = user["uid"]
+    receipt_ref = (db.collection("users").document(uid)
+                   .collection("room_creation_requests").document(body.request_id)
+                   if body.request_id else None)
     for _ in range(5):
         code = generate_invite_code()
         room_ref = db.collection("rooms").document()
@@ -501,12 +522,18 @@ def create_room(body: CreateRoomRequest, user: Annotated[dict, Depends(current_u
             "created_at": now,
             "updated_at": now,
         }
+        if body.starts_at is not None:
+            payload["room_schedule"] = {
+                "starts_at": body.starts_at.astimezone(timezone.utc),
+                "version": 1,
+            }
         try:
-            if _create_room_tx(db.transaction(), room_ref, invite_ref, payload):
-                return {"message": "약속 방을 생성했습니다.", "room_id": room_ref.id, "invite_code": code}
+            result = _create_room_tx(db.transaction(), room_ref, invite_ref, payload, receipt_ref)
+            if result is not None:
+                return result
         except GoogleAPICallError:
             raise HTTPException(503, "방 생성 중 Firebase 오류가 발생했습니다.")
-    raise HTTPException(503, "초대 코드 생성에 실패했습니다. 다시 시도하세요.")
+    raise HTTPException(503, "초대 코드 생성에 실패했습니다.")
 
 
 @app.get("/rooms", tags=["Rooms"])

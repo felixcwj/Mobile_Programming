@@ -31,6 +31,10 @@ class EventInput(BaseModel):
         return self
 
 
+class EventCreate(EventInput):
+    request_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{40}$')
+
+
 class EventUpdate(EventInput):
     version: int = Field(ge=1)
 
@@ -135,18 +139,29 @@ def make_calendar_router(db, current_user):
         return {"events": results, "count": len(results), "limit": 500}
 
     @router.post("/events", status_code=201)
-    def create_event(body: EventInput, user: User):
-        ref = events(user["uid"]).document(str(uuid4()))
-        ref.create({
-            **event_fields(body),
-            "source": "personal",
-            "version": 1,
-            "deleted": False,
-            "external": None,
-            "external_delete_pending": False,
-            "created_at": firestore.SERVER_TIMESTAMP,
-            "updated_at": firestore.SERVER_TIMESTAMP,
-        })
+    def create_event(body: EventCreate, user: User):
+        event_id = f"req-{body.request_id}" if body.request_id else str(uuid4())
+        ref = events(user["uid"]).document(event_id)
+
+        @firestore.transactional
+        def create(transaction):
+            existing = ref.get(transaction=transaction)
+            if existing.exists:
+                if (existing.to_dict() or {}).get("deleted"):
+                    raise HTTPException(409, "이미 삭제한 일정입니다. 새 일정으로 등록해 주세요.")
+                return
+            transaction.create(ref, {
+                **event_fields(body),
+                "source": "personal",
+                "version": 1,
+                "deleted": False,
+                "external": None,
+                "external_delete_pending": False,
+                "created_at": firestore.SERVER_TIMESTAMP,
+                "updated_at": firestore.SERVER_TIMESTAMP,
+            })
+
+        create(db.transaction())
         return public_event(ref.get())
 
     @router.get("/events/{event_id}")

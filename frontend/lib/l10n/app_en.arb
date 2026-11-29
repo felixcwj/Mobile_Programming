@@ -515,6 +515,14 @@
     }
   },
   "roomCreationFailed": "Could not create the room. Please try again.",
-  "roomCreationUncertain": "We could not confirm whether the room was created. Check My rooms. To avoid a duplicate, this request will not be sent again during this session.",
+  "roomCreationUncertain": "Could not verify room creation. Check your connection and retry with the same details.",
+  "signupPasswordLength": "Enter 8–20 characters. A password cannot contain only spaces.",
+  "signupRequestFailed": "Could not verify the signup result. Check your connection. If you already submitted, try signing in first.",
+  "signupAutoSignInFailed": "Your account was created, but automatic sign-in failed. Sign in from the login screen.",
+  "signupProfileFailed": "Your account was created, but your profile could not be loaded. Check your connection and sign in again.",
+  "sessionExpiredSignInAgain": "Your session expired. Please sign in again.",
+  "waitingForRoomPreferences": "Waiting for preferences from",
+  "viewPreviousItinerary": "View previous itinerary",
+  "recommendationRetryHint": "Check the preferences and try generating an itinerary again.",
   "roomScheduleNotConfirmed": "The room was created. We could not confirm the date and time. Check the room before setting them again."
 }

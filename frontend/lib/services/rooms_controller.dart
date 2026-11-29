@@ -27,7 +27,7 @@ class RoomsController extends ChangeNotifier {
   bool _disposed = false;
   bool _creating = false;
   static const _createTimeout = Duration(seconds: 12);
-  final _uncertainCreations = <(String, int)>{};
+  final _creationRequests = <(String, int, DateTime), String>{};
   final _roomCreationChanges = <String, int>{};
 
 
@@ -389,34 +389,35 @@ class RoomsController extends ChangeNotifier {
   }) async {
     final service = api;
     if (service == null || _disposed) throw StateError('API not configured.');
-    final attempt = (title, capacity);
-    if (_uncertainCreations.contains(attempt)) {
-      throw const RoomCreationUncertain();
-    }
+    final attempt = (title, capacity, date.toUtc());
     if (_creating) {
       throw StateError('Room creation already in progress.');
     }
     _creating = true;
     try {
       final owner = service.currentUserId;
+      final requestId = _creationRequests.putIfAbsent(attempt, PlanitApi.newRequestId);
       late final Map<String, dynamic> created;
       try {
-        created = await service.createRoom(title, capacity, timeout: _createTimeout);
+        created = await service.createRoom(title, capacity, timeout: _createTimeout,
+            requestId: requestId, startsAt: date);
       } on PlanitApiException catch (error) {
         if (!error.mayHaveReachedServer) rethrow;
-        _uncertainCreations.add(attempt);
         throw const RoomCreationUncertain();
       }
       final id = created['room_id'];
       final inviteCode = created['invite_code'];
       if (id is! String || id.isEmpty || inviteCode is! String || inviteCode.isEmpty) {
-        _uncertainCreations.add(attempt);
         throw const RoomCreationUncertain();
       }
 
+      _creationRequests.remove(attempt);
+      final scheduleVersion = (created['schedule_version'] as num?)?.toInt();
       final room = PlanRoom(
         id: id,
         title: title,
+        date: scheduleVersion == 1 ? date : null,
+        appointmentVersion: scheduleVersion,
         region: '지역 미정',
         inviteCode: inviteCode,
         members: const [RoomMember(name: '나', submitted: false, isSelf: true)],
@@ -426,6 +427,7 @@ class RoomsController extends ChangeNotifier {
       if (_disposed) return (room: room, scheduleSaved: false);
       if (owner != null) _roomOwners[id] = owner;
       _publishCreatedRoom(room);
+      if (scheduleVersion == 1) return (room: room, scheduleSaved: true);
 
       try {
         await service.request('PUT', '/rooms/${Uri.encodeComponent(id)}/schedule',
@@ -456,11 +458,12 @@ class RoomsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> joinRemote(String code) async {
+  Future<bool> joinRemote(String code) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
-    await service.joinRoom(code);
+    final response = await service.joinRoom(code);
     await refresh();
+    return response['joined'] != false;
   }
 
   Future<void> setDateRemote(String id, DateTime? value, {int? expectedVersion}) async {

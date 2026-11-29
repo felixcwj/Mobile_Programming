@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -11,16 +12,24 @@ class PlanitApi {
   PlanitApi({http.Client? client, String? baseUrlOverride, Future<String?> Function()? authToken})
       : _baseUrlOverride = baseUrlOverride,
         _client = client ?? http.Client(),
+        _managesSession = authToken == null,
         _authToken = authToken ?? _firebaseToken;
 
   static const baseUrl = String.fromEnvironment('PLANIT_API_BASE_URL');
   final http.Client _client;
   final Future<String?> Function() _authToken;
+  final bool _managesSession;
+  static final sessionExpired = ValueNotifier<int>(0);
+
+  static String newRequestId() {
+    final random = Random.secure();
+    return List.generate(20, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
   String? get currentUserId => FirebaseAuth.instance.currentUser?.uid;
 
   static Future<String?> _firebaseToken() async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw const PlanitApiException('로그인이 필요합니다.');
+    if (user == null) throw const PlanitApiException('로그인이 필요합니다.', statusCode: 401);
     return user.getIdToken();
   }
 
@@ -87,8 +96,18 @@ class PlanitApi {
         '서버 응답이 지연되고 있습니다. 다시 시도해 주세요.',
         mayHaveReachedServer: sent,
       );
-    } on PlanitApiException {
+    } on PlanitApiException catch (error) {
+      if (authenticated && _managesSession && error.statusCode == 401) {
+        sessionExpired.value++;
+      }
       rethrow;
+    } on FirebaseAuthException catch (error) {
+      if (authenticated && _managesSession &&
+          const {'user-token-expired', 'invalid-user-token', 'user-disabled', 'user-not-found'}.contains(error.code)) {
+        sessionExpired.value++;
+        throw const PlanitApiException('로그인 세션이 만료되었습니다.', statusCode: 401);
+      }
+      throw const PlanitApiException('로그인 상태를 확인할 수 없습니다. 연결을 확인해 주세요.');
     } catch (_) {
       throw PlanitApiException(
         '서버에 연결할 수 없습니다. 인터넷과 서버 주소를 확인하세요.',
@@ -101,6 +120,9 @@ class PlanitApi {
           'sent=$sent elapsedMs=${watch.elapsedMilliseconds}',
         );
       }
+    }
+    if (authenticated && _managesSession && response.statusCode == 401) {
+      sessionExpired.value++;
     }
     Object? decoded;
     try {
@@ -145,9 +167,13 @@ class PlanitApi {
   }
 
   Future<Map<String, dynamic>> createRoom(String title, int maxMembers,
-          {required Duration timeout}) =>
-      request('POST', '/rooms', timeout: timeout,
-          body: {'title': title, 'max_members': maxMembers});
+          {required Duration timeout, String? requestId, DateTime? startsAt}) =>
+      request('POST', '/rooms', timeout: timeout, body: {
+        'title': title,
+        'max_members': maxMembers,
+        if (requestId != null) 'request_id': requestId,
+        if (startsAt != null) 'starts_at': startsAt.toUtc().toIso8601String(),
+      });
 
   Future<Map<String, dynamic>> joinRoom(String code) =>
       request('POST', '/rooms/join', body: {'invite_code': code});

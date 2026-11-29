@@ -102,14 +102,14 @@ class _SignupScreenState extends State<SignupScreen> {
         label: l10n(context).password,
         icon: Icons.lock_outline_rounded,
         controller: _password,
-        hint: l10n(context).minimumPasswordLength,
+        hint: l10n(context).signupPasswordLength,
         autofillHints: const [AutofillHints.newPassword],
         obscureText: !_passwordVisible,
         visibilityToggle: () =>
             setState(() => _passwordVisible = !_passwordVisible),
-        validator: (value) => value.length >= 8
+        validator: (value) => value.trim().isNotEmpty && value.runes.length >= 8 && value.runes.length <= 20
             ? null
-            : l10n(context).yourPasswordMustBeAtLeastCharacters,
+            : l10n(context).signupPasswordLength,
       ),
       _SignupField(
         label: l10n(context).confirmPassword,
@@ -190,7 +190,14 @@ class _SignupProfileScreenState extends State<_SignupProfileScreen> {
       if (!mounted) return;
       Navigator.of(context).pop(repository);
     } on AccountException catch (error) {
-      if (mounted) _showMessage(displayError(context, error));
+      if (!mounted) return;
+      final message = switch (error.signupStage) {
+        SignupStage.request => l10n(context).signupRequestFailed,
+        SignupStage.signIn => l10n(context).signupAutoSignInFailed,
+        SignupStage.profile => l10n(context).signupProfileFailed,
+        null => displayError(context, error),
+      };
+      _showMessage(message);
     } catch (_) {
       if (mounted) _showMessage(l10n(context).couldNotCompleteSignUpPleaseTry);
     } finally {

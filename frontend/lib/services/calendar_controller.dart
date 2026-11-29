@@ -68,7 +68,7 @@ class CalendarController extends ChangeNotifier {
     return upcoming.isEmpty ? null : upcoming.first;
   }
 
-  String newEventId() => 'personal-${_nextId++}';
+  String newEventId() => 'personal-${roomsController.online ? PlanitApi.newRequestId() : _nextId++}';
 
   int colorFor(EventCategory category) =>
       _categoryColors[category] ?? category.colorValue;
@@ -232,8 +232,12 @@ class CalendarController extends ChangeNotifier {
     final version = _remoteVersions[event.id];
     final Map<String, dynamic> saved;
     if (version == null) {
-      saved = await service.request('POST', '/calendar/events',
-          body: _encodeEvent(event));
+      final requestId = RegExp(r'^personal-([a-f0-9]{40})$')
+          .firstMatch(event.id)?.group(1);
+      saved = await service.request('POST', '/calendar/events', body: {
+        ..._encodeEvent(event),
+        if (requestId != null) 'request_id': requestId,
+      });
     } else {
       saved = await service.request('PUT',
           '/calendar/events/${Uri.encodeComponent(event.id)}',

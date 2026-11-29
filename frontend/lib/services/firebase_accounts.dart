@@ -33,13 +33,23 @@ class FirebaseAccounts {
         'nickname': nickname,
         if (photo != null) 'profile_photo': base64Encode(photo),
       });
-      await _auth.signInWithEmailAndPassword(email: email, password: password);
-      return FirebaseProfileRepository(_api);
-    } on PlanitApiException catch (e) {
-      throw AccountException(e.message, isServerMessage: e.isServerMessage);
-    } on FirebaseAuthException {
-      throw const AccountException('계정은 생성되었지만 자동 로그인에 실패했습니다. 로그인 화면에서 다시 시도해 주세요.');
+    } on PlanitApiException catch (error) {
+      throw AccountException(error.message, isServerMessage: error.isServerMessage,
+          signupStage: error.statusCode == null || (error.statusCode ?? 0) >= 500
+              ? SignupStage.request : null);
     }
+    try {
+      await _auth.signInWithEmailAndPassword(email: email, password: password);
+    } on FirebaseAuthException {
+      throw const AccountException('', signupStage: SignupStage.signIn);
+    }
+    final repository = FirebaseProfileRepository(_api);
+    try {
+      await repository.load();
+    } on PlanitApiException {
+      throw const AccountException('', signupStage: SignupStage.profile);
+    }
+    return repository;
   }
 
   Future<ProfileRepository> signIn(String id, String password) async {
@@ -72,8 +82,11 @@ class FirebaseAccounts {
   Future<void> signOut() => _auth.signOut();
 }
 
+enum SignupStage { request, signIn, profile }
+
 class AccountException implements Exception {
-  const AccountException(this.message, {this.isServerMessage = false});
+  const AccountException(this.message, {this.isServerMessage = false, this.signupStage});
+  final SignupStage? signupStage;
   final bool isServerMessage;
   final String message;
   @override

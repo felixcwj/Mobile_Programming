@@ -419,9 +419,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     try {
-      await _roomsController.joinRemote(inputCode);
-      await _calendarController.refreshRemote();
-      if (mounted) _showMessage(l10n(context).youJoinedTheRoom);
+      final joined = await _roomsController.joinRemote(inputCode);
+      if (mounted) {
+        _showMessage(joined
+            ? l10n(context).youJoinedTheRoom
+            : l10n(context).thisRoomIsAlreadyInYourList);
+      }
+      await _refreshCalendar();
     } on PlanitApiException catch (e) {
       if (mounted) _showMessage(displayError(context, e));
     }

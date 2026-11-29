@@ -166,6 +166,7 @@ class RoomDetailScreen extends StatelessWidget {
       final room = controller.room(roomId);
       final korean = Localizations.localeOf(context).languageCode == 'ko';
       final issue = controller.recommendationIssue(roomId);
+      final awaitingNames = room.members.where((member) => !member.submitted).map((member) => member.name).join(', ');
       final ownMembers = room.members.where((member) => member.isSelf);
       final me = ownMembers.isEmpty ? null : ownMembers.first;
       return RoomPageScaffold(
@@ -295,15 +296,15 @@ class RoomDetailScreen extends StatelessWidget {
               if (controller.online && room.status == RoomStatus.confirmed && room.course.isEmpty)
                 Text(korean ? '확정 당시 코스 기록을 불러올 수 없습니다.' : 'The original confirmed itinerary is unavailable.'),
               if (controller.online && room.status != RoomStatus.confirmed && room.course.isEmpty)
-                Text(issue != null
-                    ? displayError(context, issue)
-                    : room.date == null
+                Text(room.date == null
                         ? (korean ? '방장이 약속 날짜를 설정하면 조건을 입력할 수 있어요.' : 'Waiting for the host to set the date.')
                         : !room.allSubmitted
-                            ? (korean ? '다른 참여자의 조건 입력을 기다리고 있어요.' : 'Waiting for all participants to submit their preferences.')
+                            ? '${l10n(context).waitingForRoomPreferences} $awaitingNames'
                             : controller.canGenerate(roomId)
                                 ? (korean ? '아래 버튼에서 코스를 생성할 수 있어요.' : 'Generate an itinerary using the button below.')
                                 : (korean ? '방장이 코스를 생성하면 여기서 함께 볼 수 있어요.' : 'The itinerary will appear here when the host creates it.')),
+              if (issue != null && room.status != RoomStatus.confirmed)
+                Text('${displayError(context, issue)} ${l10n(context).recommendationRetryHint}'),
               if (me != null) ...[
                 if (controller.online)
                   Padding(
@@ -448,7 +449,9 @@ class RoomDetailScreen extends StatelessWidget {
                 RoomAction(
                   label: room.status == RoomStatus.confirmed
                       ? l10n(context).viewConfirmedItinerary
-                      : l10n(context).viewSuggestedItinerary,
+                      : room.recommendationStale
+                          ? l10n(context).viewPreviousItinerary
+                          : l10n(context).viewSuggestedItinerary,
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => AiResultScreen(

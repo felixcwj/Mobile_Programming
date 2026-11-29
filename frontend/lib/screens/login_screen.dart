@@ -12,9 +12,10 @@ import '../widgets/planit_page_frame.dart';
 import '../widgets/planit_loading.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.accounts});
+  const LoginScreen({super.key, this.accounts, this.restoreSession = true});
 
   final FirebaseAccounts? accounts;
+  final bool restoreSession;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -30,7 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.accounts != null) {
+    if (widget.restoreSession && widget.accounts != null) {
       _restoring = true;
       WidgetsBinding.instance.addPostFrameCallback((_) => _restore());
     }
