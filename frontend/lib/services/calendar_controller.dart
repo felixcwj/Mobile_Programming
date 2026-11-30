@@ -82,7 +82,7 @@ class CalendarController extends ChangeNotifier {
   List<CalendarEvent> get events => [
     ..._personalEvents.values,
     for (final room in roomsController.rooms)
-      if (room.date != null)
+      if (room.calendarVisible && room.date != null)
         CalendarEvent(
           id: 'room-${room.id}',
           roomId: room.id,

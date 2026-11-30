@@ -77,6 +77,9 @@ class Collection:
 
 
 class Transaction:
+    def delete(self, ref):
+        ref.db.docs.pop(ref.path, None)
+
     def update(self, ref, data):
         ref.update(data)
 
@@ -114,6 +117,15 @@ class FakeDB:
 @pytest.fixture
 def setup_app(monkeypatch):
     monkeypatch.setattr(appointment_routes.firestore, "transactional", lambda fn: fn)
+
+    class Clock(datetime):
+        current = datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz) if tz is not None else cls.current.replace(tzinfo=None)
+
+    monkeypatch.setattr(appointment_routes, "datetime", Clock)
     db = FakeDB()
     who = {"uid": "alice"}
 
@@ -331,3 +343,36 @@ def test_stale_host_device_cannot_overwrite_new_date(setup_app):
     assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-25", "version": 1}).status_code == 409
     who["uid"] = "bob"
     assert client.get("/rooms/r1/appointment").json()["appointment"]["date"] == "2026-11-20"
+
+
+def test_reopen_keeps_last_changed_date(setup_app):
+    client, db, who = setup_app
+    assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
+    assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-12-05", "version": 1}).status_code == 200
+    assert client.post("/rooms/r1/appointment/reopen", json={"version": 2}).status_code == 200
+    schedule = client.get("/rooms/r1/schedule").json()["schedule"]
+    assert schedule["starts_at"] == "2026-12-05T03:00:00+00:00"
+    assert db.docs["rooms/r1"]["confirmed_appointment"] is None
+
+
+def test_replanning_completed_room_keeps_real_history_only(setup_app):
+    client, db, who = setup_app
+    assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
+    appointment_routes.datetime.current = datetime(2026, 11, 26, tzinfo=timezone.utc)
+    db.docs["rooms/r1"]["member_uids"].append("charlie")
+    who["uid"] = "charlie"
+    assert client.get("/calendar/room-appointments").json()["events"] == []
+    who["uid"] = "alice"
+    assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-12-05", "version": 1}).status_code == 409
+    assert client.post("/rooms/r1/appointment/reopen", json={"version": 1}).status_code == 200
+    assert client.get("/rooms/r1/schedule").json()["schedule"]["starts_at"] is None
+    assert client.put("/rooms/r1/schedule", json={
+        "starts_at": "2026-11-25T12:00:00+09:00", "version": 1,
+    }).status_code == 409
+    assert client.put("/rooms/r1/schedule", json={
+        "starts_at": "2026-12-05T12:00:00+09:00", "version": 1,
+    }).status_code == 200
+    history = client.get("/mypage/appointments").json()["appointments"]
+    assert len(history) == 1 and history[0]["status"] == "archived"
+    who["uid"] = "charlie"
+    assert client.get("/mypage/appointments").json()["appointments"] == []

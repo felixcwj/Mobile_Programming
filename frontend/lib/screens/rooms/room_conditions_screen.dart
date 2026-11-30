@@ -38,6 +38,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
   final _start = TextEditingController(text: '13:00');
   final _end = TextEditingController(text: '18:00');
   late DateTime _date;
+  int? _preferenceVersion;
   bool _saving = false;
   String? _verifiedRegion;
   Timer? _regionDebounce;
@@ -96,8 +97,9 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
       final response = await service.myRoomPreferences(widget.roomId);
       if (!mounted) return;
       final raw = response['preferences'];
-      if (scheduled == null && widget.initialDate == null &&
-          !(response['submitted'] == true && raw is Map)) {
+      _preferenceVersion = (response['version'] as num?)?.toInt();
+      if (scheduled == null && (schedule is Map ||
+          (widget.initialDate == null && !(response['submitted'] == true && raw is Map)))) {
         setState(() {
           _loadError = '약속 시작 시간이 서버에 저장되지 않았습니다. 방 일정을 먼저 설정해 주세요.';
           _start.clear();
@@ -189,6 +191,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
         budget: int.parse(_budget.text),
         activities: activities,
         notes: _notes.text.trim(),
+        expectedVersion: _preferenceVersion,
       );
       if (!mounted) return;
       final issue = widget.controller.recommendationIssue(widget.roomId);

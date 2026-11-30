@@ -89,6 +89,15 @@ _EN_ERRORS = {
     "아직 조건을 제출하지 않은 참여자가 있습니다.": "Some participants have not submitted their preferences.",
     "참여자의 가능한 날짜가 서로 다릅니다.": "Participants selected different dates.",
 }
+_EN_ERRORS.update({
+    "다른 기기에서 약속 조건을 수정했습니다. 조건 화면을 다시 열어 주세요.":
+        "Preferences changed on another device. Reopen this screen to load the latest values.",
+    "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.":
+        "The meeting date changed. Reopen the preference screen.",
+    "새 약속은 현재 시각 이후로 설정해 주세요.": "Set the new meeting in the future.",
+    "지난 약속의 날짜는 변경할 수 없습니다. 새 약속을 계획해 주세요.":
+        "Past meeting dates cannot be changed. Plan a new meeting.",
+})
 _EN_STATUS = {
     400: "Check your input and try again.", 401: "Please sign in again.",
     403: "You do not have permission for this action.", 404: "The requested item was not found.",
@@ -231,7 +240,9 @@ def current_user(
 
 from mypage_routes import make_mypage_router
 from calendar_routes import make_calendar_router
-from appointment_routes import _confirmed_course, appointment_history_data, make_appointment_router
+from appointment_routes import (
+    _confirmed_course, appointment_history_data, appointment_visible_in_calendar, make_appointment_router,
+)
 
 app.include_router(make_mypage_router(db, current_user, nickname_key, firebase_password_login))
 app.include_router(make_calendar_router(db, current_user))
@@ -436,6 +447,7 @@ class RoomPreferenceRequest(BaseModel):
     budget: int = Field(ge=0, le=100000000, description="1인 예산(원)")
     region: str = Field(min_length=1, max_length=100)
     available_date: date | None = None
+    expected_version: int | None = Field(default=None, ge=0)
     start_time: time
     end_time: time
     activities: list[str] = Field(min_length=1, max_length=10)
@@ -588,7 +600,9 @@ def get_room(room_id: str, user: Annotated[dict, Depends(current_user)]):
     confirmed = schedule_data.get("confirmed_appointment")
     schedule = schedule_data.get("room_schedule") or {}
     appointment = confirmed or schedule
+    history_ref = users.document(user["uid"]).collection("appointment_history").document(room_id)
     result["appointment"] = {
+        "calendar_visible": appointment_visible_in_calendar(confirmed, history_ref),
         "status": "confirmed" if confirmed else "scheduled",
         "starts_at": appointment.get("starts_at"),
         "ends_at": appointment.get("ends_at"),
@@ -617,7 +631,7 @@ def _join_room_tx(tx, invite_ref, uid):
         raise HTTPException(409, f"약속 방 최대 인원({max_members}명)에 도달했습니다.")
     tx.update(room_ref, {"member_uids": members + [uid], "updated_at": datetime.now(timezone.utc)})
     confirmed = room.get("confirmed_appointment")
-    if confirmed:
+    if confirmed and confirmed["ends_at"] > datetime.now(timezone.utc):
         history_ref = db.collection("users").document(uid).collection("appointment_history").document(room_id)
         tx.set(history_ref, appointment_history_data(room_id, room, confirmed, uid))
     return room_id, True
@@ -669,9 +683,14 @@ async def save_preferences(
             "additional_notes": body.additional_notes,
         }
         old = previous.to_dict() or {}
+        version = int(old.get("version", 0))
+        if body.expected_version is not None and body.expected_version != version:
+            raise HTTPException(409, "다른 기기에서 약속 조건을 수정했습니다. 조건 화면을 다시 열어 주세요.")
+        if body.expected_version is not None and body.available_date and body.available_date.isoformat() != day:
+            raise HTTPException(409, "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.")
         changed = not previous.exists or any(old.get(k) != v for k, v in pref.items())
         if changed:
-            transaction.set(ref, {**pref, "updated_at": firestore.SERVER_TIMESTAMP})
+            transaction.set(ref, {**pref, "version": version + 1, "updated_at": firestore.SERVER_TIMESTAMP})
             transaction.update(snapshot.reference, {"updated_at": firestore.SERVER_TIMESTAMP})
         return changed
 
@@ -696,6 +715,7 @@ def get_my_preferences(room_id: str, user: Annotated[dict, Depends(current_user)
     return {
         "room_id": room_id,
         "submitted": snap.exists,
+        "version": (snap.to_dict() or {}).get("version", 0),
         "preferences": _public_preferences(snap.to_dict() or {}) if snap.exists else None,
     }
 
@@ -728,6 +748,15 @@ def _leave_room_tx(tx, room_ref, uid):
     remaining = [m for m in members if m != uid]
     invite_ref = db.collection("room_invites").document(data["invite_code"])
     pref_ref = room_ref.collection("preferences").document(uid)
+    confirmed = data.get("confirmed_appointment")
+    history_collection = db.collection("users").document(uid).collection("appointment_history")
+    history_ref = history_collection.document(room_ref.id)
+    ended_history = None
+    ended = confirmed is not None and confirmed["ends_at"] <= datetime.now(timezone.utc)
+    if ended:
+        record = history_ref.get(transaction=tx).to_dict() or {}
+        if record.get("status") == "active" and record.get("appointment_version") == confirmed["version"]:
+            ended_history = record
     if remaining:
         tx.update(room_ref, {
             "member_uids": remaining,
@@ -738,9 +767,11 @@ def _leave_room_tx(tx, room_ref, uid):
         tx.delete(room_ref)
         tx.delete(invite_ref)
     tx.delete(pref_ref)
-    confirmed = data.get("confirmed_appointment")
-    if confirmed:
-        history_ref = db.collection("users").document(uid).collection("appointment_history").document(room_ref.id)
+    if ended_history is not None:
+        archived_ref = history_collection.document(f'{room_ref.id}--{confirmed["version"]}')
+        tx.set(archived_ref, {**ended_history, "room_id": room_ref.id, "status": "archived"})
+        tx.delete(history_ref)
+    elif confirmed and not ended:
         tx.set(history_ref, appointment_history_data(room_ref.id, data, confirmed, uid, status="left"))
     return len(remaining) == 0
 
@@ -1050,6 +1081,8 @@ def _collect_constraints(room_id: str, uid: str) -> dict:
         'date': selected_date,
         'start_time': start.strftime('%H:%M'),
         'end_time': end.strftime('%H:%M'),
+        'availability_start': min(starts).strftime('%H:%M'),
+        'availability_end': max(ends).strftime('%H:%M'),
         'budget_per_person': budget,
         'member_count': len(members),
         'availability': dict(zip(members, zip(starts, ends))),
@@ -1329,6 +1362,8 @@ def _check_and_enrich(plan: VerifiedCoursePlan, conditions: dict, candidates: li
         'total_estimated_cost': total,
         'notes': plan.notes or '실제 영업시간, 이동시간, 가격은 별도 확인이 필요합니다.',
         'meeting_area': conditions['meeting_area'],
+        'availability_start': conditions.get('availability_start'),
+        'availability_end': conditions.get('availability_end'),
     }
     return _analyze_travel_gaps(enriched)
 
@@ -1403,17 +1438,29 @@ def _verified_kakao_fallback(conditions: dict, candidates: list[dict]) -> dict:
         str(place.get('place_id', '')),
     ))
     windows = list(conditions.get('availability', {}).values()) or [(start, end)]
-    ranges = sorted((max(start_min, a.hour * 60 + a.minute),
-                     min(end_min, b.hour * 60 + b.minute)) for a, b in windows)
-    cursor = start_min
-    slots = []
+    ranges = [(max(start_min, a.hour * 60 + a.minute),
+               min(end_min, b.hour * 60 + b.minute)) for a, b in windows]
+    options = {}
     for left, right in ranges:
-        left = max(left, cursor)
-        while right - left >= 15 and len(slots) < 3:
-            length = min(55, right - left)
-            slots.append((left, left + length))
-            cursor = left + length + 10
-            left = cursor
+        for minute in range(left, right - 14, 15):
+            for length in (15, 30, 55):
+                end_minute = minute + length
+                if end_minute <= right:
+                    options[(minute, end_minute)] = {
+                        index for index, (a, b) in enumerate(ranges)
+                        if a <= minute and end_minute <= b
+                    }
+    slots = []
+    covered = set()
+    while options and len(slots) < min(3, len(candidates)):
+        slot = max(options, key=lambda key: (
+            len(options[key] - covered), len(options[key]), key[1] - key[0], -key[0],
+        ))
+        covered.update(options[slot])
+        slots.append(slot)
+        options = {key: members for key, members in options.items()
+                   if key[1] + 10 <= slot[0] or slot[1] + 10 <= key[0]}
+    slots.sort()
     if not slots:
         raise HTTPException(409, '참여 가능한 시간이 15분 이상 필요합니다.')
     limit = min(len(candidates), len(slots))
@@ -1505,7 +1552,7 @@ async def _openrouter_course(conditions: dict, candidates: list[dict], *, includ
         '개인 선호보다 우선하며, 승인된 활동을 반드시 일정에 포함하세요. '
         'preferences.additional_notes, shared_decisions.additional_notes, appointment_additional_notes는 자유 서술 요구사항입니다. '
         '이 문구까지 고려해 일정과 장소를 추천하되, 안전성·공통 가능 시간·예산·실제 장소 후보 제약과 충돌하면 그 제약을 우선하세요. '
-        '참여자별 start_time과 end_time이 다르면 각 장소의 시간에 참여 가능한 인원이 있도록 구성하세요. '
+        '참여자별 start_time과 end_time이 다르면 가능한 한 모든 참여자에게 한 곳 이상의 참여 가능한 일정을 배정하세요. 각 장소에는 참여 가능한 사람이 있어야 합니다. '
         'member_personalization은 참여자가 입력한 선택적 선호입니다. 실내외 활동, 음주, 교통 이동 제약을 추천에 참고하세요. '
         'MBTI만으로 성격을 단정하지 말고, 예산·공통 날짜·명시적 약속 조건보다 낮은 우선순위로 적용하세요. '
         'replace 결정은 from_activity를 제외하고 to_activity로 바꿉니다. '
@@ -1621,7 +1668,19 @@ async def _openrouter_course(conditions: dict, candidates: list[dict], *, includ
             if raw.startswith('```'):
                 raw = raw.split('\n', 1)[-1].rsplit('```', 1)[0].strip()
             plan = VerifiedCoursePlan.model_validate_json(raw)
-            return _check_and_enrich(plan, conditions, candidates)
+            verified = _check_and_enrich(plan, conditions, candidates)
+            covered = {uid for stop in verified['stops'] for uid in stop['attendee_uids']}
+            if len(covered) < len(conditions.get('availability', {})):
+                try:
+                    alternative = _verified_kakao_fallback(conditions, candidates)
+                except (HTTPException, ValueError):
+                    return verified
+                alternative_coverage = {
+                    uid for stop in alternative['stops'] for uid in stop['attendee_uids']
+                }
+                if len(alternative_coverage) > len(covered):
+                    return alternative
+            return verified
         except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
             # Validators must still run; do not accept a fabricated or unverified place.
             print(f'[PlanIt course] Invalid completion: model={model}, error_type={type(exc).__name__}')
@@ -2031,6 +2090,7 @@ async def get_recommendation(
     if confirmed.get('course'):
         return {'room_id': room_id, 'is_stale': False, 'plan': {
             'date': confirmed.get('date'), 'stops': confirmed['course'],
+            **(confirmed.get('availability_window') or {}),
         }}
     try:
         snap = await asyncio.to_thread(room_snap.reference.collection('recommendations').document('latest').get)

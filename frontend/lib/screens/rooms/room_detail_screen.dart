@@ -164,6 +164,8 @@ class RoomDetailScreen extends StatelessWidget {
         return const SizedBox.shrink();
       }
       final room = controller.room(roomId);
+      final ended = room.status == RoomStatus.confirmed &&
+          (room.end?.isAfter(DateTime.now()) == false);
       final korean = Localizations.localeOf(context).languageCode == 'ko';
       final issue = controller.recommendationIssue(roomId);
       final awaitingNames = room.members.where((member) => !member.submitted).map((member) => member.name).join(', ');
@@ -220,7 +222,7 @@ class RoomDetailScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              if (controller.canConfirm(roomId)) Wrap(
+              if (controller.canConfirm(roomId) && !ended) Wrap(
                 spacing: 8,
                 children: [
                   TextButton.icon(
@@ -310,7 +312,7 @@ class RoomDetailScreen extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: FilledButton.icon(
-                      onPressed: room.status == RoomStatus.confirmed
+                      onPressed: room.status == RoomStatus.confirmed || room.date == null
                           ? null
                           : () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -412,15 +414,17 @@ class RoomDetailScreen extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 14),
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.edit_calendar_outlined),
-                    label: Text(korean ? '확정 취소하고 코스 수정하기' : 'Reopen itinerary for editing'),
+                    label: Text(ended
+                        ? (korean ? '이 방에서 새 약속 계획하기' : 'Plan a new meeting in this room')
+                        : (korean ? '확정 취소하고 코스 수정하기' : 'Reopen itinerary for editing')),
                     onPressed: () async {
                       final accepted = await showDialog<bool>(
                         context: context,
                         builder: (dialogContext) => AlertDialog(
                           title: Text(korean ? '코스를 다시 수정할까요?' : 'Reopen this itinerary?'),
-                          content: Text(korean
-                              ? '확정 상태가 해제되어 캘린더의 확정 일정이 사라지고, 참여자들이 개인 조건을 다시 수정할 수 있어요.'
-                              : 'The confirmation is removed from calendars. Members can edit their preferences again.'),
+                          content: Text(ended
+                              ? (korean ? '지난 약속 기록은 남고, 새 날짜를 정한 뒤 조건과 코스를 다시 만들 수 있어요.' : 'Past history is kept. Set a new date to plan another itinerary.')
+                              : (korean ? '변경한 날짜는 그대로 유지하고, 참여자들이 조건을 다시 수정할 수 있어요.' : 'The current date is kept and members can edit their preferences again.')),
                           actions: [
                             TextButton(
                               onPressed: () => Navigator.pop(dialogContext, false),
@@ -435,7 +439,7 @@ class RoomDetailScreen extends StatelessWidget {
                       );
                       if (accepted != true || !context.mounted) return;
                       try {
-                        await controller.reopenRemote(roomId);
+                        await controller.reopenRemote(roomId, expectedVersion: room.appointmentVersion);
                       } on PlanitApiException catch (error) {
                         if (context.mounted) {
                           showPlanitNotice(context, Text(displayError(context, error)));

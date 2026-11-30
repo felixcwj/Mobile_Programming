@@ -56,7 +56,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late bool _initialLoading;
   Timer? _syncTimer;
   bool _syncingRooms = false;
-  int _syncDelaySeconds = 8;
+  int _syncDelaySeconds = 3;
   int _syncTick = 0;
 
   void _scheduleSync() {
@@ -72,11 +72,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       try {
         // Full reconciliation periodically also catches changes made by older
         // server versions which did not bump the room revision.
-        await _roomsController.refresh(onlyIfChanged: (++_syncTick % 10) != 0);
-        _syncDelaySeconds = 8;
+        await _roomsController.refresh(onlyIfChanged: (++_syncTick % 27) != 0);
+        _syncDelaySeconds = 3;
         if (mounted && _roomListFailed) setState(() => _roomListFailed = false);
       } catch (_) {
-        _syncDelaySeconds = (_syncDelaySeconds * 2).clamp(8, 60).toInt();
+        _syncDelaySeconds = (_syncDelaySeconds * 2).clamp(3, 60).toInt();
       } finally {
         _syncingRooms = false;
       }

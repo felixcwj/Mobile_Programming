@@ -136,6 +136,14 @@ class AiResultScreen extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: roomMuted, height: 1.7),
               ),
+              if (room.availabilityStart != null && room.availabilityEnd != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '${korean ? '전체 가능 시간' : 'Available time range'} · ${room.availabilityStart}–${room.availabilityEnd}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: roomBlue, fontWeight: FontWeight.w600),
+                ),
+              ],
               const SizedBox(height: 28),
               if (!controller.online)
                 RoomPanel(
@@ -192,7 +200,9 @@ class AiResultScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  room.course[i].time,
+                                  room.course[i].endTime == null
+                                      ? room.course[i].time
+                                      : '${room.course[i].time}–${room.course[i].endTime}',
                                   style: const TextStyle(
                                     color: roomBlue,
                                     fontSize: 13,

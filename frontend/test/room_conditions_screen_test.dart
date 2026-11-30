@@ -66,6 +66,7 @@ class _ConditionsController extends RoomsController {
     required int budget,
     required List<String> activities,
     String notes = '',
+    int? expectedVersion,
   }) {
     submissions.add({
       'roomId': roomId,

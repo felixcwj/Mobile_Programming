@@ -41,12 +41,14 @@ class RoomMember {
 class CourseStop {
   const CourseStop({
     required this.time,
+    this.endTime,
     required this.title,
     required this.description,
     this.placeId,
     this.attendeeUids = const [],
   });
   final String time;
+  final String? endTime;
   final String title;
   final String description;
   final String? placeId;
@@ -62,6 +64,9 @@ class PlanRoom {
     this.recommendationSource,
     this.appointmentVersion,
     this.recommendationStale = false,
+    this.calendarVisible = true,
+    this.availabilityStart,
+    this.availabilityEnd,
     this.subtitle = '',
     this.subtitleEn = '',
     this.keywords = const [],
@@ -83,6 +88,9 @@ class PlanRoom {
   final String? recommendationSource;
   final int? appointmentVersion;
   final bool recommendationStale;
+  final bool calendarVisible;
+  final String? availabilityStart;
+  final String? availabilityEnd;
   final String subtitle;
   final String subtitleEn;
   final List<String> keywords;
@@ -115,6 +123,9 @@ class PlanRoom {
     recommendationSource: recommendationSource,
     appointmentVersion: appointmentVersion,
     recommendationStale: recommendationStale,
+    calendarVisible: calendarVisible,
+    availabilityStart: availabilityStart,
+    availabilityEnd: availabilityEnd,
     subtitle: subtitle,
     subtitleEn: subtitleEn,
     keywords: keywords,

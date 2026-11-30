@@ -62,6 +62,14 @@ def _confirmed_course(appointment, recommendation):
     return []
 
 
+def appointment_visible_in_calendar(appointment, history_ref):
+    if not appointment or appointment["ends_at"] > datetime.now(timezone.utc):
+        return True
+    record = history_ref.get().to_dict() or {}
+    return (record.get("status") == "active"
+            and record.get("appointment_version") == appointment["version"])
+
+
 def appointment_history_data(room_id, room, appointment, uid, status="active"):
     return {
         "room_id": room_id,
@@ -118,6 +126,8 @@ def make_appointment_router(db, current_user, collect_constraints):
                 raise HTTPException(409, "약속 일정이 변경되었습니다. 다시 불러오세요.")
             previous_start = previous.get("starts_at")
             new_start = body.starts_at.astimezone(timezone.utc) if body.starts_at else None
+            if live.get("requires_future_schedule") and new_start is not None and new_start <= datetime.now(timezone.utc):
+                raise HTTPException(409, "새 약속은 현재 시각 이후로 설정해 주세요.")
             if previous_start == new_start:
                 return previous or None
             # Retain the version after clearing so a stale device cannot re-add a removed date.
@@ -142,7 +152,7 @@ def make_appointment_router(db, current_user, collect_constraints):
             confirmed = room.get("confirmed_appointment")
             scheduled = room.get("room_schedule") or {}
             start = confirmed.get("starts_at") if confirmed else scheduled.get("starts_at")
-            if start is None:
+            if start is None or not appointment_visible_in_calendar(confirmed, own_history(user['uid'], snap.id)):
                 continue
             events.append({
                 "id": "meeting:" + snap.id,
@@ -191,6 +201,9 @@ def make_appointment_router(db, current_user, collect_constraints):
             starts_at, ends_at = appointment_window(day, start_value, end_value)
         except ValueError:
             raise HTTPException(409, "추천 일정의 시각이 올바르지 않습니다.")
+        availability_window = {
+            key: plan[key] for key in ("availability_start", "availability_end") if plan.get(key)
+        }
         location = str(stops[0].get("name") or stops[0].get("address") or conditions.get("meeting_region") or "")[:240]
         ref = room_ref(room_id)
 
@@ -201,6 +214,8 @@ def make_appointment_router(db, current_user, collect_constraints):
             if not current.exists or not latest.exists or current.update_time != base_room.update_time:
                 raise HTTPException(409, "약속 방 또는 추천 정보가 변경되었습니다.")
             live = current.to_dict() or {}
+            if live.get("requires_future_schedule") and starts_at <= datetime.now(timezone.utc):
+                raise HTTPException(409, "새 약속의 코스는 현재 시각 이후여야 합니다.")
             current_rec = latest.to_dict() or {}
             if live.get("owner_uid") != uid or uid not in live.get("member_uids", []):
                 raise HTTPException(403, "약속 확정 권한이 없습니다.")
@@ -220,6 +235,7 @@ def make_appointment_router(db, current_user, collect_constraints):
                 "ends_at": ends_at,
                 "location": location,
                 "course": stops,
+                "availability_window": availability_window,
                 "version": new_version,
                 "recommendation_revision": body.recommendation_revision,
                 "confirmed_by": uid,
@@ -229,6 +245,7 @@ def make_appointment_router(db, current_user, collect_constraints):
             transaction.update(ref, {
                 "confirmed_appointment": value,
                 "last_confirmation_version": new_version,
+                "requires_future_schedule": False,
                 "updated_at": firestore.SERVER_TIMESTAMP,
             })
             for member_uid in members:
@@ -260,6 +277,18 @@ def make_appointment_router(db, current_user, collect_constraints):
                 raise HTTPException(409, "확정된 약속이 없습니다.")
             if previous.get("version") != body.version:
                 raise HTTPException(409, "확정된 약속이 변경되었습니다. 다시 불러오세요.")
+            ended = previous["ends_at"] <= datetime.now(timezone.utc)
+            histories = [
+                (member_uid, own_history(member_uid, room_id))
+                for member_uid in room.get("member_uids", [])
+            ]
+            if ended:
+                records = [(member_uid, history.get(transaction=transaction).to_dict() or {})
+                           for member_uid, history in histories]
+                for member_uid, data in records:
+                    if data.get("status") == "active" and data.get("appointment_version") == body.version:
+                        transaction.set(own_history(member_uid, f"{room_id}--{body.version}"),
+                                        {**data, "room_id": room_id, "status": "archived"})
             archive = ref.collection("confirmation_history").document(str(body.version))
             transaction.set(archive, {
                 **previous,
@@ -268,12 +297,17 @@ def make_appointment_router(db, current_user, collect_constraints):
             })
             transaction.update(ref, {
                 "confirmed_appointment": None,
+                "room_schedule": {
+                    "starts_at": None if ended else previous["starts_at"],
+                    "version": (room.get("room_schedule") or {}).get("version", 0) + 1,
+                },
+                "requires_future_schedule": ended,
                 "last_confirmation_version": max(
                     room.get("last_confirmation_version", 0), body.version),
                 "updated_at": firestore.SERVER_TIMESTAMP,
             })
-            for member_uid in room.get("member_uids", []):
-                transaction.delete(own_history(member_uid, room_id))
+            for _, history in histories:
+                transaction.delete(history)
             return body.version
 
         return {"room_id": room_id, "status": "reopened", "previous_version": apply(db.transaction())}
@@ -341,6 +375,8 @@ def make_appointment_router(db, current_user, collect_constraints):
                 raise HTTPException(409, "확정된 약속이 없습니다.")
             if appointment.get("version") != body.version:
                 raise HTTPException(409, "약속 날짜가 다른 곳에서 수정되었습니다.")
+            if appointment["ends_at"] <= datetime.now(timezone.utc):
+                raise HTTPException(409, "지난 약속의 날짜는 변경할 수 없습니다. 새 약속을 계획해 주세요.")
             old_start = appointment["starts_at"].astimezone(KST)
             old_end = appointment["ends_at"].astimezone(KST)
             if old_start.date() == body.date and (

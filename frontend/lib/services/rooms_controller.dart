@@ -276,6 +276,8 @@ class RoomsController extends ChangeNotifier {
         String? recommendationSource;
         String? recommendedRegion;
         var recommendationStale = false;
+        String? availabilityStart;
+        String? availabilityEnd;
         var roomStatus = status == 'confirmed'
             ? RoomStatus.confirmed : RoomStatus.collecting;
         try {
@@ -285,6 +287,10 @@ class RoomsController extends ChangeNotifier {
           final area = recommendation['meeting_area'];
           if (area is Map) recommendedRegion = area['name']?.toString();
           final plan = recommendation['plan'];
+          if (plan is Map) {
+            availabilityStart = plan['availability_start']?.toString();
+            availabilityEnd = plan['availability_end']?.toString();
+          }
           if (plan is Map && plan['recommendation_source'] == 'kakao_verified_rule_based') {
             recommendationSource = 'kakao_verified_rule_based';
           }
@@ -293,6 +299,7 @@ class RoomsController extends ChangeNotifier {
               if (stop is! Map) continue;
               stops.add(CourseStop(
                 time: (stop['start_time'] ?? '').toString(),
+                endTime: stop['end_time']?.toString(),
                 title: (stop['name'] ?? stop['activity'] ?? '').toString(),
                 description: '${stop['activity'] ?? ''} · ${stop['address'] ?? ''}',
                 placeId: stop['place_id']?.toString(),
@@ -320,6 +327,9 @@ class RoomsController extends ChangeNotifier {
           end: end,
           appointmentVersion: version,
           recommendationStale: recommendationStale,
+          calendarVisible: appointment?['calendar_visible'] != false,
+          availabilityStart: availabilityStart,
+          availabilityEnd: availabilityEnd,
           region: status == 'confirmed' && (location?.isNotEmpty ?? false)
               ? location!
               : recommendedRegion ?? '지역 미정',
@@ -490,6 +500,7 @@ class RoomsController extends ChangeNotifier {
     required int budget,
     required List<String> activities,
     String notes = '',
+    int? expectedVersion,
   }) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
@@ -500,6 +511,7 @@ class RoomsController extends ChangeNotifier {
         '/rooms/${Uri.encodeComponent(roomId)}/preferences', body: {
       'region': region.trim(),
       'available_date': dateText,
+      if (expectedVersion != null) 'expected_version': expectedVersion,
       'start_time': start,
       'end_time': end,
       'budget': budget,
@@ -567,7 +579,7 @@ class RoomsController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> reopenRemote(String roomId) async {
+  Future<void> reopenRemote(String roomId, {int? expectedVersion}) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
     if (!canConfirm(roomId)) {
@@ -579,7 +591,7 @@ class RoomsController extends ChangeNotifier {
     }
     await service.request('POST',
         '/rooms/${Uri.encodeComponent(roomId)}/appointment/reopen',
-        body: {'version': current.appointmentVersion});
+        body: {'version': expectedVersion ?? current.appointmentVersion});
     await refresh();
   }
 
