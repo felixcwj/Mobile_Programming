@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import firebase_admin
+from firebase_admin import firestore
 import pytest
 from fastapi.testclient import TestClient
 
@@ -45,8 +46,8 @@ def app_module(monkeypatch, tmp_path):
     monkeypatch.setenv("FIREBASE_SERVICE_ACCOUNT_JSON", str(key_file))
     monkeypatch.setattr(firebase_admin, "initialize_app", Mock())
     monkeypatch.setattr(firebase_admin.credentials, "Certificate", Mock())
-    monkeypatch.setattr(firebase_admin.firestore, "client", lambda: FakeDB({}))
-    monkeypatch.setattr(firebase_admin.firestore, "transactional", lambda fn: fn)
+    monkeypatch.setattr(firestore, "client", lambda: FakeDB({}))
+    monkeypatch.setattr(firestore, "transactional", lambda fn: fn)
     spec = importlib.util.spec_from_file_location("mypage_auth_compat_test", Path(__file__).parents[1] / "main.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
