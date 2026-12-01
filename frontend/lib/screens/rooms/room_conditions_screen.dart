@@ -88,13 +88,16 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
       }
       // Read the room schedule from the authoritative endpoint. The room
       // calendar snapshot can be temporarily absent while a room is created.
-      final scheduleResponse = await service.request(
-        'GET', '/rooms/${Uri.encodeComponent(widget.roomId)}/schedule');
+      final [scheduleResponse, response] = await Future.wait([
+        service.request(
+          'GET', '/rooms/${Uri.encodeComponent(widget.roomId)}/schedule',
+        ),
+        service.myRoomPreferences(widget.roomId),
+      ], eagerError: true);
       final schedule = scheduleResponse['schedule'];
       final scheduled = schedule is Map
           ? DateTime.tryParse((schedule['starts_at'] ?? '').toString())?.toLocal()
           : null;
-      final response = await service.myRoomPreferences(widget.roomId);
       if (!mounted) return;
       final raw = response['preferences'];
       _preferenceVersion = (response['version'] as num?)?.toInt();
