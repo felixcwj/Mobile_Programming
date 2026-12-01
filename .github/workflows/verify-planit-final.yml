@@ -34,10 +34,10 @@ jobs:
       - name: Plan Preferences screen regression
         working-directory: frontend
         run: flutter test test/room_conditions_screen_test.dart test/kakao_course_link_test.dart
-      - name: Startup, navigation and room UI regression
+      - name: Login, profile and tablet regression
         if: github.ref_name == '1129_01'
         working-directory: frontend
-        run: flutter test test/login_loading_test.dart test/home_dashboard_test.dart test/rooms_test.dart test/itinerary_loading_test.dart test/profile_test.dart test/classroom_tablet_test.dart
+        run: flutter test test/login_loading_test.dart test/profile_test.dart test/classroom_tablet_test.dart
       - name: Build Android debug APK
         if: github.ref_name != '1129_01'
         working-directory: frontend
@@ -60,3 +60,7 @@ jobs:
           name: planit-android-tablet-release
           path: frontend/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+      - name: Dashboard, room and itinerary regression
+        if: github.ref_name == '1129_01'
+        working-directory: frontend
+        run: flutter test test/home_dashboard_test.dart test/rooms_test.dart test/itinerary_loading_test.dart
