@@ -71,8 +71,8 @@ def main():
         backend.firebase_password_login = emulator_password_login
 
         async def supported_region(region):
-            if region.strip() == "서울":
-                return {"name": "서울", "latitude": 37.566,
+            if region.strip() == "서울역":
+                return {"name": "서울역", "latitude": 37.566,
                         "longitude": 126.978, "method": "emulator_fixture"}
             return None
 
@@ -107,8 +107,8 @@ def main():
             assert preferences["preferences"]["mbti"] == "INFP"
 
             assert check(client.get("/places/validate-region", headers=a,
-                                    params={"query": "서울"}))["valid"] is True
-            for unknown in ["Paris", "ㅁㄴㅇㄹ"]:
+                                    params={"query": "서울역"}))["valid"] is True
+            for unknown in ["서울", "Paris", "ㅁㄴㅇㄹ"]:
                 result = check(client.get("/places/validate-region", headers=a,
                                           params={"query": unknown}))
                 assert result["valid"] is False
@@ -137,9 +137,10 @@ def main():
                            for event in shared["events"]), shared
 
             for header in (a, b):
+                preference_version = check(client.get(f"/rooms/{room_id}/preferences/me", headers=header))["version"]
                 check(client.post(f"/rooms/{room_id}/preferences",
                                   headers=header, json={
-                    "budget": 30000, "region": "서울",
+                    "budget": 30000, "region": "서울역", "expected_version": preference_version,
                     "available_date": start.date().isoformat(),
                     "start_time": "13:00", "end_time": "18:00",
                     "activities": ["카페"], "additional_notes": "조용한 실내",

@@ -49,7 +49,9 @@ class RoomDetailScreen extends StatelessWidget {
           Theme(data: profileTheme(context), child: child!),
     );
     if (date == null || !context.mounted) return;
+    final dayChanged = room.date == null || !DateUtils.isSameDay(date, room.date);
     if (controller.online && room.status == RoomStatus.confirmed) {
+      if (!dayChanged) return;
       try {
         await controller.changeConfirmedDateRemote(
           room.id,
@@ -83,7 +85,11 @@ class RoomDetailScreen extends StatelessWidget {
         controller.setDate(room.id, selected);
       }
       if (context.mounted)
-        showPlanitNotice(context, Text(l10n(context).planDateSaved));
+        showPlanitNotice(context, Text(
+          room.date != null && dayChanged && controller.online
+              ? l10n(context).confirmedPlanDateChanged
+              : l10n(context).planDateSaved,
+        ));
     } on PlanitApiException catch (e) {
       if (context.mounted)
         showPlanitNotice(context, Text(displayError(context, e)));

@@ -104,6 +104,10 @@ def make_appointment_router(db, current_user, collect_constraints):
             raise HTTPException(403, "현재 약속 방 참가자만 접근할 수 있습니다.")
         return data
 
+    def reset_conditions(transaction, ref, room):
+        transaction.delete(ref.collection("recommendations").document("latest"))
+        return {"preference_date_revision": room.get("preference_date_revision", 0) + 1}
+
     @router.put("/rooms/{room_id}/schedule")
     def set_room_schedule(room_id: str, body: RoomScheduleInput, user: User):
         """A room's unconfirmed start date/time, shown to all current members."""
@@ -132,7 +136,10 @@ def make_appointment_router(db, current_user, collect_constraints):
                 return previous or None
             # Retain the version after clearing so a stale device cannot re-add a removed date.
             value = {"starts_at": new_start, "version": current_version + 1}
-            transaction.update(ref, {"room_schedule": value, "updated_at": firestore.SERVER_TIMESTAMP})
+            previous_day = previous_start.astimezone(KST).date() if previous_start else None
+            new_day = new_start.astimezone(KST).date() if new_start else None
+            reset = reset_conditions(transaction, ref, live) if previous_day != new_day else {}
+            transaction.update(ref, {"room_schedule": value, "updated_at": firestore.SERVER_TIMESTAMP, **reset})
             return value
 
         return {"room_id": room_id, "schedule": apply(db.transaction())}
@@ -302,6 +309,7 @@ def make_appointment_router(db, current_user, collect_constraints):
                     "version": (room.get("room_schedule") or {}).get("version", 0) + 1,
                 },
                 "requires_future_schedule": ended,
+                **(reset_conditions(transaction, ref, room) if ended else {}),
                 "last_confirmation_version": max(
                     room.get("last_confirmation_version", 0), body.version),
                 "updated_at": firestore.SERVER_TIMESTAMP,
@@ -383,6 +391,21 @@ def make_appointment_router(db, current_user, collect_constraints):
                 body.additional_notes is None or body.additional_notes == appointment.get('additional_notes', '')
             ):
                 return appointment
+            if old_start.date() != body.date:
+                starts_at = datetime.combine(body.date, old_start.time(), tzinfo=KST).astimezone(timezone.utc)
+                if starts_at <= datetime.now(timezone.utc):
+                    raise HTTPException(409, "새 약속은 현재 시각 이후로 설정해 주세요.")
+                schedule = {"starts_at": starts_at, "version": (room.get("room_schedule") or {}).get("version", 0) + 1}
+                transaction.update(ref, {
+                    "confirmed_appointment": None,
+                    "room_schedule": schedule,
+                    "last_confirmation_version": max(room.get("last_confirmation_version", 0), body.version),
+                    "updated_at": firestore.SERVER_TIMESTAMP,
+                    **reset_conditions(transaction, ref, room),
+                })
+                for member_uid in room.get("member_uids", []):
+                    transaction.delete(own_history(member_uid, room_id))
+                return None
             course = appointment.get("course")
             if not course:
                 latest = ref.collection("recommendations").document("latest").get(transaction=transaction)

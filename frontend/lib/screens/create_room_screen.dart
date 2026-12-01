@@ -12,6 +12,8 @@ import 'profile/profile_widgets.dart';
 import '../widgets/planit_notice.dart';
 import '../widgets/planit_page_frame.dart';
 
+const _maxRoomNameLength = 30;
+
 class CreatedRoom {
   final String name;
   final int capacity;
@@ -107,6 +109,14 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
       return;
     }
     final name = _nameController.text.trim();
+    final limitedName = LengthLimitingTextInputFormatter.truncate(
+      TextEditingValue(text: name),
+      _maxRoomNameLength,
+    );
+    if (limitedName.text != name) {
+      showPlanitNotice(context, Text(l10n(context).roomNameLimit));
+      return;
+    }
 
     final room = CreatedRoom(
       name: name.isEmpty ? l10n(context).newPlanRoom : name,
@@ -214,7 +224,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                           controller: _nameController,
                           readOnly: _submitting,
                           keyboardType: TextInputType.text,
-                          maxLength: 30,
+                          maxLength: _maxRoomNameLength,
                           maxLengthEnforcement:
                               MaxLengthEnforcement.truncateAfterCompositionEnds,
                           textInputAction: TextInputAction.done,
@@ -226,7 +236,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                           decoration: InputDecoration(
                             labelText: l10n(context).roomNameOptional,
                             floatingLabelBehavior: FloatingLabelBehavior.never,
-                            counterText: '',
                             labelStyle: const TextStyle(
                               color: Color(0xFF8397A5),
                               fontSize: 16,

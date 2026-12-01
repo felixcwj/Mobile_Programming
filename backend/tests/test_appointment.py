@@ -167,12 +167,13 @@ def test_date_change_updates_each_member_and_blocks_stale(setup_app):
     who["uid"] = "alice"
     changed = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-20", "version": 1})
     assert changed.status_code == 200, changed.text
-    assert changed.json()["appointment"]["version"] == 2
-    assert changed.json()["appointment"]["date"] == "2026-11-20"
+    assert changed.json()["appointment"] is None
+    assert db.docs["rooms/r1"]["preference_date_revision"] == 1
+    assert "rooms/r1/recommendations/latest" not in db.docs
     assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-25", "version": 1}).status_code == 409
     who["uid"] = "bob"
     events = client.get("/calendar/confirmed-appointments").json()["events"]
-    assert events[0]["starts_at"] == "2026-11-20T03:00:00+00:00"
+    assert events == []
 
 
 def test_confirmation_rejects_stale_recommendation(setup_app):
@@ -213,7 +214,7 @@ def test_owner_date_change_ignores_legacy_approval_query(setup_app):
     db.docs["rooms/r1/preferences/bob"] = {"available_date": "2026-11-25"}
     response = client.patch("/rooms/r1/appointment/date?require_all_available=true", json={"date": "2026-11-20", "version": 1})
     assert response.status_code == 200, response.text
-    assert response.json()["appointment"]["version"] == 2
+    assert response.json()["appointment"] is None
 
 
 def test_date_change_to_same_day_does_not_require_refresh(setup_app):
@@ -279,7 +280,9 @@ def test_room_schedule_conflict_and_clearing(setup_app):
 
 def test_confirmed_room_appears_once_and_leaving_removes_calendar_event(setup_app):
     client, db, who = setup_app
+    recommendation = db.docs["rooms/r1/recommendations/latest"]
     assert client.put("/rooms/r1/schedule", json={"starts_at": "2026-11-15T12:00:00+09:00"}).status_code == 200
+    db.docs["rooms/r1/recommendations/latest"] = recommendation
     confirmed = client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"})
     assert confirmed.status_code == 200, confirmed.text
     result = client.get("/calendar/room-appointments").json()
@@ -301,21 +304,18 @@ def test_confirmed_room_date_change_updates_member_calendar(setup_app):
     who["uid"] = "bob"
     current = client.get("/calendar/room-appointments").json()["events"]
     assert current[0]["starts_at"] == "2026-11-20T03:00:00+00:00"
-    assert current[0]["version"] == 2
+    assert current[0]["status"] == "scheduled"
 
 
-def test_date_change_restores_only_matching_legacy_course(setup_app):
+def test_date_change_discards_legacy_course(setup_app):
     client, db, who = setup_app
     assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
     appointment = db.docs["rooms/r1"]["confirmed_appointment"]
-    stops = appointment.pop("course")
+    appointment.pop("course")
     response = client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-22", "version": 1})
     assert response.status_code == 200, response.text
-    assert response.json()["appointment"]["course"] == stops
-    assert not appointment_routes._confirmed_course(
-        {"recommendation_revision": "old", "date": "2026-11-15"},
-        db.docs["rooms/r1/recommendations/latest"],
-    )
+    assert response.json()["appointment"] is None
+    assert "rooms/r1/recommendations/latest" not in db.docs
 
 
 def test_three_members_receive_only_the_reviewed_recommendation(setup_app):
@@ -342,14 +342,14 @@ def test_stale_host_device_cannot_overwrite_new_date(setup_app):
     assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-20", "version": 1}).status_code == 200
     assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-11-25", "version": 1}).status_code == 409
     who["uid"] = "bob"
-    assert client.get("/rooms/r1/appointment").json()["appointment"]["date"] == "2026-11-20"
+    assert client.get("/rooms/r1/schedule").json()["schedule"]["starts_at"] == "2026-11-20T03:00:00+00:00"
 
 
-def test_reopen_keeps_last_changed_date(setup_app):
+def test_moving_confirmed_date_reopens_at_new_date(setup_app):
     client, db, who = setup_app
     assert client.post("/rooms/r1/appointment/confirm", json={"recommendation_revision": "revision1"}).status_code == 200
     assert client.patch("/rooms/r1/appointment/date", json={"date": "2026-12-05", "version": 1}).status_code == 200
-    assert client.post("/rooms/r1/appointment/reopen", json={"version": 2}).status_code == 200
+    assert client.post("/rooms/r1/appointment/reopen", json={"version": 2}).status_code == 409
     schedule = client.get("/rooms/r1/schedule").json()["schedule"]
     assert schedule["starts_at"] == "2026-12-05T03:00:00+00:00"
     assert db.docs["rooms/r1"]["confirmed_appointment"] is None

@@ -668,7 +668,7 @@ def test_confirmed_date_change_alters_revision_without_changing_notes(app_module
     assert module._conditions_revision(room, prefs) != before
 
 
-def test_kakao_region_checks_real_admin_area_and_station_not_random_cafe(app_module, monkeypatch):
+def test_kakao_region_checks_seoul_stations_only(app_module, monkeypatch):
     """A cafe named Paris must not make Paris a supported Korean meeting region."""
     import asyncio
 
@@ -694,19 +694,14 @@ def test_kakao_region_checks_real_admin_area_and_station_not_random_cafe(app_mod
 
         async def get(self, url, headers, params):
             query = params["query"]
-            if url == module.KAKAO_ADDRESS_URL:
-                if query == "서울":
-                    return Response([{
-                        "address_name": "서울특별시",
-                        "address": {"region_1depth_name": "서울특별시"},
-                        "x": "126.978", "y": "37.566",
-                    }])
-                return Response([])
-            if query == "성수":
+            if query in {"성수역", "홍대입구역", "정자역"}:
+                assert params["category_group_code"] == "SW8"
+                name = query
                 return Response([{
-                    "id": "1234", "place_name": "성수역",
-                    "category_name": "교통,수송 > 지하철역",
-                    "address_name": "서울 성동구", "x": "127.056", "y": "37.544",
+                    "id": "1234", "place_name": name + " 수인분당선",
+                    "category_name": "교통,수송 > 지하철역", "category_group_code": "SW8",
+                    "address_name": "경기 성남시" if name == "정자역" else "서울 성동구",
+                    "x": "127.056", "y": "37.544",
                 }])
             return Response([{
                 "id": "5678", "place_name": query,
@@ -716,7 +711,8 @@ def test_kakao_region_checks_real_admin_area_and_station_not_random_cafe(app_mod
 
     monkeypatch.setattr(module.httpx, "AsyncClient", lambda **_: FakeClient())
 
-    assert asyncio.run(module._lookup_kakao_region("서울"))["method"] == "kakao_address"
+    assert asyncio.run(module._lookup_kakao_region("서울")) is None
+    assert asyncio.run(module._lookup_kakao_region("정자역")) is None
     assert asyncio.run(module._lookup_kakao_region("성수"))["method"] == "kakao_station"
     assert asyncio.run(module._lookup_kakao_region("Paris")) is None
     assert asyncio.run(module._lookup_kakao_region("ㅁㄴㅇㄹ")) is None
@@ -724,7 +720,7 @@ def test_kakao_region_checks_real_admin_area_and_station_not_random_cafe(app_mod
     module.app.dependency_overrides[module.current_user] = lambda: {"uid": "test-user"}
     try:
         client = TestClient(module.app)
-        assert client.get("/places/validate-region", params={"query": "서울"}).json()["valid"] is True
+        assert client.get("/places/validate-region", params={"query": "Hongdae"}).json()["resolved_region"] == "홍대입구역"
         for invalid in ("Paris", "ㅁㄴㅇㄹ"):
             response = client.get("/places/validate-region", params={"query": invalid})
             assert response.status_code == 200
@@ -843,3 +839,22 @@ def test_saving_or_removing_photo_invalidates_room_polling(app_module, monkeypat
     module.update_profile_photo(module.ProfilePhotoUpdate(), {"uid": "alice"})
     assert profile_ref.update.call_args.args[0]["profile_photo"] is None
     invalidate.assert_called_once_with(module.db, "alice")
+
+
+def test_room_title_counts_visible_characters(app_module):
+    create = app_module.CreateRoomRequest
+    assert create(title="   ").title == "새 약속방"
+    assert create(title="한" * 30).title == "한" * 30
+    assert create(title="👩‍👩‍👧‍👦" * 30).title == "👩‍👩‍👧‍👦" * 30
+    for title in ("a" * 31, "한" * 31, "한a" * 16):
+        with pytest.raises(ValueError):
+            create(title=title)
+
+
+def test_old_room_conditions_never_reappear_after_another_date_change(app_module):
+    current = app_module._preference_is_current
+    legacy = {"region": "홍대입구역"}
+    assert current({}, legacy)
+    assert not current({"preference_date_revision": 1}, legacy)
+    assert current({"preference_date_revision": 1}, {**legacy, "date_revision": 1})
+    assert not current({"preference_date_revision": 2}, {**legacy, "date_revision": 1})

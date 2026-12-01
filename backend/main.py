@@ -9,6 +9,7 @@ from PIL import Image
 import hashlib
 import unicodedata
 import re
+import regex
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -83,6 +84,9 @@ _EN_ERRORS = {
     "이미 사용 중인 닉네임입니다.": "This nickname is already taken.",
     "이미 가입된 이메일입니다.": "This email is already registered.",
     "아이디 또는 비밀번호가 일치하지 않습니다.": "Incorrect ID or password.",
+    "방 이름은 30자 이하여야 합니다.": "Room names must be 30 characters or fewer.",
+    "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.": "The date changed. Reopen the preferences screen.",
+    "서울시 안에 있는 전철역 이름을 입력해 주세요.": "Enter a subway station in Seoul.",
     "서비스 제공 가능 지역이 아닙니다.": "This location is outside our service area.",
     "약속 방을 찾을 수 없습니다.": "Meeting room not found.",
     "아직 추천 코스가 없습니다.": "There is no itinerary yet.",
@@ -438,7 +442,7 @@ from room_identity import build_room_identity
 
 
 class CreateRoomRequest(BaseModel):
-    title: str | None = Field(default=None, max_length=30)
+    title: str | None = Field(default=None, max_length=512)
     max_members: int = Field(default=3, ge=2, le=MAX_ROOM_MEMBERS)
     request_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{40}$')
     starts_at: datetime | None = None
@@ -447,7 +451,9 @@ class CreateRoomRequest(BaseModel):
     def validate_title(self):
         if self.starts_at is not None and self.starts_at.utcoffset() is None:
             raise ValueError("약속 시작 시각에는 시간대 정보가 필요합니다.")
-        self.title = (self.title or "").strip() or "새 약속방"
+        self.title = unicodedata.normalize("NFC", (self.title or "").strip()) or "새 약속방"
+        if len(regex.findall(r"\X", self.title)) > 30:
+            raise ValueError("방 이름은 30자 이하여야 합니다.")
         return self
 
 
@@ -582,7 +588,10 @@ def get_room(room_id: str, user: Annotated[dict, Depends(current_user)]):
     result = _room_data(snap)
     # Show whether each member has completed the conditions input.
     prefs = db.collection("rooms").document(room_id).collection("preferences")
+    schedule_data = snap.to_dict() or {}
     room_preferences = {doc.id: (doc.to_dict() or {}) for doc in prefs.stream()}
+    room_preferences = {uid: pref for uid, pref in room_preferences.items()
+                        if _preference_is_current(schedule_data, pref)}
     submitted = set(room_preferences)
     users = db.collection("users")
     member_ids = result["member_uids"]
@@ -611,9 +620,8 @@ def get_room(room_id: str, user: Annotated[dict, Depends(current_user)]):
     result["room_identity"] = build_room_identity(member_ids, profiles, room_preferences)
     # Explicit current-user state lets Flutter skip the form on re-entry.
     result["my_preferences_submitted"] = user["uid"] in submitted
-    schedule_data = snap.to_dict() or {}
     owner = result["owner_uid"]
-    owner_pref = prefs.document(owner).get().to_dict() or {} if owner in submitted else {}
+    owner_pref = room_preferences.get(owner, {})
     result["appointment_day"] = _room_day(schedule_data, owner_pref)
     confirmed = schedule_data.get("confirmed_appointment")
     schedule = schedule_data.get("room_schedule") or {}
@@ -701,14 +709,19 @@ async def save_preferences(
             "additional_notes": body.additional_notes,
         }
         old = previous.to_dict() or {}
-        version = int(old.get("version", 0))
-        if body.expected_version is not None and body.expected_version != version:
-            raise HTTPException(409, "다른 기기에서 약속 조건을 수정했습니다. 조건 화면을 다시 열어 주세요.")
-        if body.expected_version is not None and body.available_date and body.available_date.isoformat() != day:
+        date_revision = live.get("preference_date_revision", 0)
+        if date_revision != (snapshot.to_dict() or {}).get("preference_date_revision", 0):
             raise HTTPException(409, "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.")
-        changed = not previous.exists or any(old.get(k) != v for k, v in pref.items())
+        version = int(old.get("version", 0))
+        if date_revision and (body.expected_version is None or body.available_date is None):
+            raise HTTPException(409, "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.")
+        if body.expected_version is not None and body.expected_version != version + date_revision:
+            raise HTTPException(409, "다른 기기에서 약속 조건을 수정했습니다. 조건 화면을 다시 열어 주세요.")
+        if body.available_date and body.available_date.isoformat() != day:
+            raise HTTPException(409, "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.")
+        changed = not _preference_is_current(live, old) or any(old.get(k) != v for k, v in pref.items())
         if changed:
-            transaction.set(ref, {**pref, "version": version + 1, "updated_at": firestore.SERVER_TIMESTAMP})
+            transaction.set(ref, {**pref, "version": version + 1, "date_revision": date_revision, "updated_at": firestore.SERVER_TIMESTAMP})
             transaction.update(snapshot.reference, {"updated_at": firestore.SERVER_TIMESTAMP})
         return changed
 
@@ -720,9 +733,13 @@ async def save_preferences(
     return result
 
 
+def _preference_is_current(room: dict, pref: dict) -> bool:
+    return bool(pref) and pref.get("date_revision", 0) == room.get("preference_date_revision", 0)
+
+
 def _public_preferences(pref: dict) -> dict:
     """Hide legacy departure_location from API responses without deleting old documents."""
-    return {key: value for key, value in pref.items() if key != "departure_location"}
+    return {key: value for key, value in pref.items() if key not in {"departure_location", "date_revision"}}
 
 
 @app.get("/rooms/{room_id}/preferences/me", tags=["Rooms"])
@@ -730,11 +747,14 @@ def get_my_preferences(room_id: str, user: Annotated[dict, Depends(current_user)
     """Single current-user lookup for initial form vs saved preference screen."""
     room = _member_room(room_id, user["uid"])
     snap = room.reference.collection("preferences").document(user["uid"]).get()
+    data = room.to_dict() or {}
+    pref = snap.to_dict() or {}
+    submitted = _preference_is_current(data, pref)
     return {
         "room_id": room_id,
-        "submitted": snap.exists,
-        "version": (snap.to_dict() or {}).get("version", 0),
-        "preferences": _public_preferences(snap.to_dict() or {}) if snap.exists else None,
+        "submitted": submitted,
+        "version": int(pref.get("version", 0)) + data.get("preference_date_revision", 0),
+        "preferences": _public_preferences(pref) if submitted else None,
     }
 
 
@@ -742,6 +762,7 @@ def get_my_preferences(room_id: str, user: Annotated[dict, Depends(current_user)
 def list_preferences(room_id: str, user: Annotated[dict, Depends(current_user)]):
     room = _member_room(room_id, user["uid"]).to_dict()
     entries = {s.id: s.to_dict() for s in db.collection("rooms").document(room_id).collection("preferences").stream()}
+    entries = {uid: pref for uid, pref in entries.items() if _preference_is_current(room, pref)}
     members = room.get("member_uids", [])
     mine = entries.get(user["uid"])
     return {
@@ -823,7 +844,6 @@ AI_API_BASE_URL = (os.getenv('AI_API_BASE_URL') or
 if not AI_API_BASE_URL.startswith('https://'):
     raise RuntimeError('AI_API_BASE_URL must use HTTPS.')
 KAKAO_SEARCH_URL = 'https://dapi.kakao.com/v2/local/search/keyword.json'
-KAKAO_ADDRESS_URL = 'https://dapi.kakao.com/v2/local/search/address.json'
 
 
 class VerifiedCourseStop(BaseModel):
@@ -853,6 +873,7 @@ def _extract_place(raw: dict) -> dict:
         'place_id': str(raw['id']),
         'name': raw['place_name'],
         'category': raw.get('category_name', ''),
+        'category_code': raw.get('category_group_code', ''),
         'address': raw.get('road_address_name') or raw.get('address_name', ''),
         'latitude': float(raw['y']),
         'longitude': float(raw['x']),
@@ -863,6 +884,7 @@ def _extract_place(raw: dict) -> dict:
 async def _kakao_search(
     query: str, size: int = 10, longitude: float | None = None,
     latitude: float | None = None, radius: int | None = None,
+    category_group_code: str | None = None,
 ) -> list[dict]:
     if not KAKAO_REST_API_KEY:
         raise HTTPException(503, 'KAKAO_REST_API_KEY가 설정되지 않았습니다.')
@@ -871,7 +893,9 @@ async def _kakao_search(
             response = await client.get(
                 KAKAO_SEARCH_URL,
                 headers={'Authorization': f'KakaoAK {KAKAO_REST_API_KEY}'},
-                params={**{'query': query, 'size': size}, **(
+                params={'query': query, 'size': size, **(
+                    {'category_group_code': category_group_code} if category_group_code else {}
+                ), **(
                     {'x': str(longitude), 'y': str(latitude), 'radius': radius, 'sort': 'distance'}
                     if longitude is not None and latitude is not None and radius is not None else {}
                 )},
@@ -890,22 +914,6 @@ async def _kakao_search(
 
 def _normalized_region(value: str) -> str:
     return re.sub(r"[\s·.\-]", "", value).casefold()
-
-
-def _matches_region(query: str, place_name: str, *, station: bool = False) -> bool:
-    """Avoid accepting arbitrary domestic businesses for foreign location names."""
-    wanted = _normalized_region(query)
-    actual = _normalized_region(place_name)
-    if not wanted or not actual:
-        return False
-    if station:
-        actual = re.sub(r"(?:[0-9]+호선|경의중앙선|공항철도|수인분당선|신분당선)$", "", actual)
-    if actual == wanted:
-        return True
-    if station and (actual == wanted + "역" or actual == wanted + "입구역"):
-        return True
-    # Administrative names may include full suffixes such as 서울특별시/성수1가제1동.
-    return not station and (actual.startswith(wanted) or wanted.startswith(actual))
 
 
 _REGION_ALIASES = {
@@ -979,60 +987,32 @@ async def _lookup_supported_region(query: str) -> dict | None:
 
 
 async def _lookup_kakao_region(query: str) -> dict | None:
-    """Resolve a Korean administrative area or station with strong name matching.
-
-    Kakao keyword search can return a cafe named 'Paris' in Korea; a mere
-    nonempty result must NOT count as a valid region.
-    """
+    """Accept exact station names verified by Kakao within Seoul city."""
     query = query.strip()
-    if not query:
+    if not query or query == '서울':
         return None
-    if not KAKAO_REST_API_KEY:
-        raise HTTPException(503, 'KAKAO_REST_API_KEY가 설정되지 않았습니다.')
-    # First try Kakao's Korean address/geocoding endpoint.
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.get(
-                KAKAO_ADDRESS_URL,
-                headers={'Authorization': f'KakaoAK {KAKAO_REST_API_KEY}'},
-                params={'query': query, 'size': 10},
-            )
-    except httpx.TimeoutException:
-        raise HTTPException(504, '카카오 지역 확인 시간이 초과됐습니다.')
-    except httpx.RequestError:
-        raise HTTPException(503, '카카오 지역 확인 서버에 연결하지 못했습니다.')
-    if response.status_code != 200:
-        raise HTTPException(502, f'카카오 지역 검색 실패 (HTTP {response.status_code}).')
-    try:
-        addresses = response.json().get('documents', [])
-        for entry in addresses:
-            address = entry.get('address') or entry.get('road_address') or {}
-            # The administrative name must be consistent with what was typed.
-            names = [entry.get('address_name', ''),
-                     address.get('region_1depth_name', ''),
-                     address.get('region_2depth_name', ''),
-                     address.get('region_3depth_name', '')]
-            if any(_matches_region(query, name) for name in names if name):
-                return {'name': query, 'latitude': float(entry['y']),
-                        'longitude': float(entry['x']), 'method': 'kakao_address'}
-    except (ValueError, TypeError, KeyError):
-        raise HTTPException(502, '카카오 지역 검색 응답을 해석할 수 없습니다.')
-    # Colloquial station-area names (홍대/강남/잠실) may not be postal addresses.
-    places = await _kakao_search(query, size=15)
+    station = query if query.endswith('역') else query + '역'
+    places = await _kakao_search(station, size=15, category_group_code='SW8')
+    wanted = _normalized_region(station)
     for place in places:
-        category = place.get('category', '')
+        if place.get('category_code') != 'SW8' or not _is_seoul_address(place.get('address', '')):
+            continue
         name = place.get('name', '')
-        is_station = any(part in category for part in ('지하철', '전철', '철도역'))
-        if is_station and _matches_region(query, name, station=True):
-            return {'name': re.sub(r'\s+(?:[0-9]+호선|경의중앙선|공항철도)$', '', name), 'latitude': place['latitude'],
+        match = re.fullmatch(r'(.*?역)(?:\s+.*)?', name)
+        if match and _normalized_region(match[1]) == wanted:
+            return {'name': match[1], 'latitude': place['latitude'],
                     'longitude': place['longitude'], 'method': 'kakao_station'}
     return None
+
+
+def _is_seoul_address(address: str) -> bool:
+    return address.startswith(('서울 ', '서울특별시 '))
 
 
 async def _require_supported_region(region: str) -> dict:
     result = await _lookup_supported_region(region)
     if result is None:
-        raise HTTPException(422, '서비스 제공 가능 지역이 아닙니다.')
+        raise HTTPException(422, '서울시 안에 있는 전철역 이름을 입력해 주세요.')
     return result
 
 
@@ -1050,8 +1030,8 @@ async def validate_region(
         'query': query,
         'valid': result is not None,
         'message': '' if result is not None else (
-            'This location is outside our service area.' if language == 'en'
-            else '서비스 제공 가능 지역이 아닙니다.'),
+            'Enter a subway station in Seoul.' if language == 'en'
+            else '서울시 안에 있는 전철역 이름을 입력해 주세요.'),
         'resolved_region': result['name'] if result else None,
     }
 
@@ -1076,6 +1056,7 @@ def _collect_constraints(room_id: str, uid: str) -> dict:
     room = room_snapshot.to_dict() or {}
     members = room.get('member_uids', [])
     entries = {snap.id: (snap.to_dict() or {}) for snap in room_snapshot.reference.collection('preferences').stream()}
+    entries = {member: pref for member, pref in entries.items() if _preference_is_current(room, pref)}
     missing = [member for member in members if member not in entries]
     if missing:
         raise HTTPException(409, detail={'message': '아직 조건을 제출하지 않은 참여자가 있습니다.', 'missing_uids': missing})
@@ -1196,8 +1177,10 @@ async def _select_meeting_area(conditions: dict) -> dict:
     longitude = sum(o['longitude'] for o in origins) / len(origins)
     stations = await _kakao_search(
         '지하철역', size=15, longitude=longitude, latitude=latitude, radius=18000,
+        category_group_code='SW8',
     )
-    stations = [p for p in stations if ('역' in p['name'] or '지하철역' in p['category'])]
+    stations = [p for p in stations if p.get('category_code') == 'SW8'
+                and _is_seoul_address(p['address'])]
 
     def score(p):
         distances = [_distance_km(origin, p) for origin in origins]
@@ -1254,7 +1237,7 @@ async def _candidate_places(conditions: dict) -> list[dict]:
             query, size=15, longitude=area['longitude'],
             latitude=area['latitude'], radius=5000,
         ):
-            if _distance_km(area, place) <= 5:
+            if _is_seoul_address(place['address']) and _distance_km(area, place) <= 5:
                 found.setdefault(place['place_id'], place)
         if len(found) >= 60:
             break
@@ -1264,7 +1247,7 @@ async def _candidate_places(conditions: dict) -> list[dict]:
                 keyword, size=15, longitude=area['longitude'],
                 latitude=area['latitude'], radius=3000,
             ):
-                if _distance_km(area, place) <= 3:
+                if _is_seoul_address(place['address']) and _distance_km(area, place) <= 3:
                     found.setdefault(place['place_id'], place)
     if not found:
         raise HTTPException(422, '선택된 만남 지역 주변에서 장소 후보를 찾지 못했습니다.')
