@@ -142,6 +142,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted || _loadingRemote || !_roomsController.online) return;
     _loadingRemote = true;
     try {
+      await Future.wait([_refreshRooms(), _refreshCalendar()]);
+    } finally {
+      _loadingRemote = false;
+      if (mounted && _initialLoading) setState(() => _initialLoading = false);
+    }
+  }
+
+  Future<void> _refreshRooms() async {
+    try {
       await _roomsController.refresh();
       if (mounted && _roomListFailed) setState(() => _roomListFailed = false);
     } on PlanitApiException catch (e) {
@@ -153,13 +162,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) {
         setState(() => _roomListFailed = true);
         _showMessage(l10n(context).couldNotLoadServerDataPleaseTry);
-      }
-    } finally {
-      try {
-        if (mounted) await _refreshCalendar();
-      } finally {
-        _loadingRemote = false;
-        if (mounted && _initialLoading) setState(() => _initialLoading = false);
       }
     }
   }

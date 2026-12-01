@@ -46,6 +46,7 @@ class _DelayedProfile implements ProfileRepository {
 class _DelayedHomeApi extends PlanitApi {
   final rooms = Completer<Map<String, dynamic>>();
   final calendar = Completer<Map<String, dynamic>>();
+  int calendarRequests = 0;
 
   @override
   String? get currentUserId => 'test-user';
@@ -60,7 +61,10 @@ class _DelayedHomeApi extends PlanitApi {
     Duration timeout = const Duration(seconds: 45),
   }) async {
     if (path == '/rooms') return rooms.future;
-    if (path == '/calendar/events') return calendar.future;
+    if (path == '/calendar/events') {
+      calendarRequests++;
+      return calendar.future;
+    }
     return {'events': []};
   }
 }
@@ -196,6 +200,7 @@ void main() {
       );
       expect(find.byType(PlanitLoading), findsOneWidget);
       _expectFramedLoading(tester);
+      expect(api.calendarRequests, 2);
       api.rooms.complete({'rooms': []});
       await tester.pump();
       await tester.pump(const Duration(seconds: 15));

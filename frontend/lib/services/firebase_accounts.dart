@@ -101,8 +101,10 @@ class FirebaseProfileRepository implements ProfileRepository {
 
   @override
   Future<UserProfile> load() async {
-    final identity = await _api.request('GET', '/users/me');
-    final prefs = await _api.request('GET', '/mypage/preferences');
+    final [identity, prefs] = await Future.wait([
+      _api.request('GET', '/users/me'),
+      _api.request('GET', '/mypage/preferences'),
+    ], eagerError: true);
     final fields = prefs['preferences'] is Map
         ? Map<String, dynamic>.from(prefs['preferences'] as Map)
         : prefs;

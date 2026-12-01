@@ -58,13 +58,15 @@ class _PlanitLoadingState extends State<PlanitLoading>
             child: const PlanitMascot(size: 116),
           ),
           const SizedBox(height: 24),
-          AnimatedBuilder(
-            animation: _animation,
-            builder: (context, _) => SizedBox(
-              height: 24,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [for (var index = 0; index < 3; index++) _dot(index)],
+          RepaintBoundary(
+            AnimatedBuilder(
+              animation: _animation,
+              builder: (context, _) => SizedBox(
+                height: 24,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [for (var index = 0; index < 3; index++) _dot(index)],
+                ),
               ),
             ),
           ),

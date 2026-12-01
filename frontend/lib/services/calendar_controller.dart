@@ -176,11 +176,15 @@ class CalendarController extends ChangeNotifier {
     ];
     final fetched = <String, CalendarEvent>{};
     final versions = <String, int>{};
-    for (final window in windows) {
-      final result = await service.request('GET', '/calendar/events', query: {
-        'starts_from': window[0].toUtc().toIso8601String(),
-        'starts_before': window[1].toUtc().toIso8601String(),
-      });
+    final results = await Future.wait([
+      for (final window in windows)
+        service.request('GET', '/calendar/events', query: {
+          'starts_from': window[0].toUtc().toIso8601String(),
+          'starts_before': window[1].toUtc().toIso8601String(),
+        }),
+      service.request('GET', '/calendar/recurring-events'),
+    ], eagerError: true);
+    for (final result in results) {
       for (final raw in result['events'] as List? ?? []) {
         if (raw is! Map<String, dynamic>) continue;
         final event = _decodeEvent(raw);
@@ -188,15 +192,6 @@ class CalendarController extends ChangeNotifier {
           fetched[event.id] = event;
           versions[event.id] = (raw['version'] as num?)?.toInt() ?? 1;
         }
-      }
-    }
-    final recurring = await service.request('GET', '/calendar/recurring-events');
-    for (final raw in recurring['events'] as List? ?? []) {
-      if (raw is! Map<String, dynamic>) continue;
-      final event = _decodeEvent(raw);
-      if (event != null) {
-        fetched[event.id] = event;
-        versions[event.id] = (raw['version'] as num?)?.toInt() ?? 1;
       }
     }
     if (_disposed || generation != _refreshGeneration) return;
