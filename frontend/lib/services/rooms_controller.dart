@@ -226,9 +226,9 @@ class RoomsController extends ChangeNotifier {
     final uid = service.currentUserId;
     final restored = <PlanRoom>[];
     final failedRooms = <String>{};
-    for (final item in list) {
+    Future<PlanRoom?> loadRoom(Map<String, dynamic> item) async {
       final id = item['room_id']?.toString() ?? '';
-      if (id.isEmpty) continue;
+      if (id.isEmpty) return null;
       try {
         final detail = await service.getRoom(id);
         owners[id] = (detail['owner_uid'] ?? '').toString();
@@ -316,7 +316,7 @@ class RoomsController extends ChangeNotifier {
         } on PlanitApiException catch (e) {
           if (e.statusCode != 404 && e.statusCode != 409) rethrow;
         }
-        restored.add(PlanRoom(
+        return PlanRoom(
           id: id,
           title: (detail['title'] ?? '새 약속방').toString(),
           subtitle: (sharedIdentity['subtitle'] ?? '').toString(),
@@ -339,32 +339,42 @@ class RoomsController extends ChangeNotifier {
           status: roomStatus,
           course: stops,
           recommendationSource: recommendationSource,
-        ));
+        );
       } on PlanitApiException catch (error) {
         if (error.statusCode == 403 || error.statusCode == 404) {
           owners.remove(id);
           revisions.remove(id);
-          continue;
+          return null;
         }
         failedRooms.add(id);
         final index = _rooms.indexWhere((room) => room.id == id);
         if (index >= 0) {
-          restored.add(_rooms[index]);
           final owner = _roomOwners[id];
           final previousRevision = _revisions[id];
           if (owner != null) owners[id] = owner;
           if (previousRevision != null) revisions[id] = previousRevision;
-        } else {
-          restored.add(PlanRoom(
-            id: id,
-            title: (item['title'] ?? '새 약속방').toString(),
-            inviteCode: (item['invite_code'] ?? '').toString(),
-            region: '지역 미정',
-            members: const [],
-          ));
+          return _rooms[index];
         }
+        return PlanRoom(
+          id: id,
+          title: (item['title'] ?? '새 약속방').toString(),
+          inviteCode: (item['invite_code'] ?? '').toString(),
+          region: '지역 미정',
+          members: const [],
+        );
       }
     }
+
+    // Load rooms concurrently without sending an unbounded burst of requests.
+    const batchSize = 3;
+    for (var start = 0; start < list.length; start += batchSize) {
+      if (_disposed || generation != _refreshGeneration) return;
+      final rooms = await Future.wait(
+        list.skip(start).take(batchSize).map(loadRoom),
+      );
+      restored.addAll(rooms.whereType<PlanRoom>());
+    }
+
     if (_disposed || generation != _refreshGeneration) return;
     // A refresh that started before the POST or PUT may carry an older snapshot.
     for (final current in _rooms) {
