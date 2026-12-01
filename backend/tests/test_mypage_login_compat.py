@@ -800,3 +800,45 @@ def test_rule_based_course_uses_only_verified_places_without_paid_ai(app_module,
     with pytest.raises(module.HTTPException) as exc:
         module._verified_kakao_fallback(modified, candidates)
     assert exc.value.status_code == 422
+
+
+def test_room_returns_only_profile_thumbnails_to_members(app_module):
+    module = app_module
+    uploaded = module.BytesIO()
+    module.Image.new("RGB", (400, 200), "blue").save(uploaded, "PNG")
+    photo = module.base64.b64encode(uploaded.getvalue()).decode("ascii")
+
+    room = Mock(id="r1", exists=True)
+    room.to_dict.return_value = {"owner_uid": "alice", "member_uids": ["alice", "bob"]}
+    module.db = Mock()
+    room_ref = module.db.collection.return_value.document.return_value
+    room_ref.get.return_value = room
+    room_ref.collection.return_value.stream.return_value = []
+    module.db.get_all.return_value = [
+        SimpleNamespace(id="alice", to_dict=lambda: {
+            "nickname": "Alice", "profile_photo": photo, "email": "private@example.com"
+        }),
+        SimpleNamespace(id="bob", to_dict=lambda: {"nickname": "Bob"}),
+    ]
+
+    owner, guest = module.get_room("r1", {"uid": "bob"})["members"]
+    with module.Image.open(module.BytesIO(module.base64.b64decode(owner["profile_photo"]))) as avatar:
+        assert avatar.size == (128, 64)
+    assert "email" not in owner
+    assert guest["profile_photo"] is None
+
+    with pytest.raises(module.HTTPException) as error:
+        module.get_room("r1", {"uid": "outsider"})
+    assert error.value.status_code == 403
+
+
+def test_saving_or_removing_photo_invalidates_room_polling(app_module, monkeypatch):
+    module = app_module
+    module.db = Mock()
+    profile_ref = module.db.collection.return_value.document.return_value
+    profile_ref.get.return_value.exists = True
+    invalidate = Mock()
+    monkeypatch.setattr(module, "notify_shared_rooms", invalidate)
+    module.update_profile_photo(module.ProfilePhotoUpdate(), {"uid": "alice"})
+    assert profile_ref.update.call_args.args[0]["profile_photo"] is None
+    invalidate.assert_called_once_with(module.db, "alice")

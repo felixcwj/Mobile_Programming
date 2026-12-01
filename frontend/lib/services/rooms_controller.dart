@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/calendar_event.dart';
@@ -253,8 +255,18 @@ class RoomsController extends ChangeNotifier {
           if (raw is! Map) continue;
           final memberId = raw['uid']?.toString() ?? '';
           final nickname = (raw['nickname'] ?? '').toString().trim();
+          final photo = raw['profile_photo'];
+          Uint8List? photoBytes;
+          if (photo is String && photo.isNotEmpty) {
+            try {
+              photoBytes = base64Decode(photo);
+            } on FormatException {
+              // Legacy or malformed photo data uses the default avatar.
+            }
+          }
           members.add(RoomMember(
             uid: memberId,
+            photoBytes: photoBytes,
             name: nickname.isNotEmpty ? nickname : memberId == uid ? '나' : '참여자 ${members.length + 1}',
             isSelf: memberId == uid,
             isOwner: memberId == owners[id],

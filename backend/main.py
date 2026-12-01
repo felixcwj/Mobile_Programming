@@ -79,10 +79,10 @@ def _requested_language(lang: str | None, accept_language: str | None = None) ->
 
 
 _EN_ERRORS = {
-    "이미 사용 중인 아이디입니다.": "This username is already taken.",
+    "이미 사용 중인 아이디입니다.": "This ID is already taken.",
     "이미 사용 중인 닉네임입니다.": "This nickname is already taken.",
     "이미 가입된 이메일입니다.": "This email is already registered.",
-    "아이디 또는 비밀번호가 일치하지 않습니다.": "Incorrect username or password.",
+    "아이디 또는 비밀번호가 일치하지 않습니다.": "Incorrect ID or password.",
     "서비스 제공 가능 지역이 아닙니다.": "This location is outside our service area.",
     "약속 방을 찾을 수 없습니다.": "Meeting room not found.",
     "아직 추천 코스가 없습니다.": "There is no itinerary yet.",
@@ -152,6 +152,22 @@ def _validate_profile_photo(value: str) -> None:
             image.verify()
     except (ValueError, OSError, SyntaxError, binascii.Error, Image.DecompressionBombError):
         raise ValueError("JPEG, PNG 또는 WebP 프로필 사진을 선택하세요.") from None
+
+
+def _room_avatar(value: str | None) -> str | None:
+    if not isinstance(value, str) or not value or len(value) > 400_000:
+        return None
+    try:
+        with Image.open(BytesIO(base64.b64decode(value, validate=True)),
+                        formats=["JPEG", "PNG", "WEBP"]) as image:
+            if image.width * image.height > 4_000_000:
+                return None
+            image.thumbnail((128, 128))
+            with BytesIO() as output:
+                image.save(output, "WEBP", quality=82)
+                return base64.b64encode(output.getvalue()).decode("ascii")
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+        return None
 
 
 class SignupRequest(BaseModel):
@@ -238,7 +254,7 @@ def current_user(
         raise HTTPException(401, "로그인 인증이 만료되었거나 올바르지 않습니다.")
 
 
-from mypage_routes import make_mypage_router
+from mypage_routes import make_mypage_router, notify_shared_rooms
 from calendar_routes import make_calendar_router
 from appointment_routes import (
     _confirmed_course, appointment_history_data, appointment_visible_in_calendar, make_appointment_router,
@@ -387,6 +403,7 @@ def update_profile_photo(body: ProfilePhotoUpdate, user: Annotated[dict, Depends
     if not ref.get().exists:
         raise HTTPException(404, "프로필 정보를 찾을 수 없습니다.")
     ref.update({"profile_photo": body.profile_photo, "updated_at": firestore.SERVER_TIMESTAMP})
+    notify_shared_rooms(db, user["uid"])
     return {"saved": True}
 
 
@@ -587,6 +604,7 @@ def get_room(room_id: str, user: Annotated[dict, Depends(current_user)]):
     result["members"] = [
         {"uid": uid, "submitted": uid in submitted,
          "nickname": nickname_for(uid),
+         "profile_photo": _room_avatar(profiles.get(uid, {}).get("profile_photo")),
          "role": "owner" if uid == result["owner_uid"] else "member"}
         for uid in member_ids
     ]

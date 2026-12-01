@@ -63,6 +63,15 @@ class PreferencesEdit(BaseModel):
         return self
 
 
+def notify_shared_rooms(db, uid):
+    """Make profile changes visible to the other members' room polling."""
+    try:
+        for room in db.collection("rooms").where("member_uids", "array_contains", uid).stream():
+            room.reference.update({"updated_at": firestore.SERVER_TIMESTAMP})
+    except Exception:
+        pass  # The profile write already succeeded.
+
+
 def make_mypage_router(db, current_user, nickname_key, password_login):
     router = APIRouter(prefix="/mypage", tags=["mypage"])
     User = Annotated[dict, Depends(current_user)]
@@ -75,14 +84,6 @@ def make_mypage_router(db, current_user, nickname_key, password_login):
         if not snapshot.exists:
             raise HTTPException(404, "프로필 정보를 찾을 수 없습니다.")
         return snapshot.to_dict() or {}
-
-    def notify_shared_rooms(uid):
-        """Ensure other participants' revision polling sees nickname/taste changes."""
-        try:
-            for room in db.collection("rooms").where("member_uids", "array_contains", uid).stream():
-                room.reference.update({"updated_at": firestore.SERVER_TIMESTAMP})
-        except Exception:
-            pass  # Profile writes are authoritative even when room invalidation fails.
 
     def present(data):
         keys = ("id", "nickname", "email", "name", "phone", "deletion_requested_at", "deletion_due_at")
@@ -129,7 +130,7 @@ def make_mypage_router(db, current_user, nickname_key, password_login):
             return preferences
 
         updated = save(db.transaction())
-        notify_shared_rooms(uid)
+        notify_shared_rooms(db, uid)
         return {"preferences": updated}
 
     @router.get("/support")
@@ -212,7 +213,7 @@ def make_mypage_router(db, current_user, nickname_key, password_login):
                 auth.update_user(uid, display_name=body.nickname)
             except Exception:
                 pass
-            notify_shared_rooms(uid)
+            notify_shared_rooms(db, uid)
         return present(profile(uid))
 
     @router.put("/id")

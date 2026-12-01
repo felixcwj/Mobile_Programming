@@ -488,11 +488,7 @@ class RoomDetailScreen extends StatelessWidget {
   Widget _member(BuildContext context, RoomMember member) => Row(
     key: ValueKey('room-member-${member.name}'),
     children: [
-      const CircleAvatar(
-        radius: 18,
-        backgroundColor: roomTint,
-        child: Icon(Icons.person_outline_rounded, color: roomBlue, size: 20),
-      ),
+      ProfileAvatar(bytes: member.photoBytes, radius: 18),
       const SizedBox(width: 10),
       if (member.isOwner) ...[
         const Text('👑', semanticsLabel: 'Host'),

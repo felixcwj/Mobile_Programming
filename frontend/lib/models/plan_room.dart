@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'calendar_event.dart';
 
 enum RoomStatus {
@@ -18,6 +20,7 @@ class RoomMember {
     this.displayNumber,
     this.isOwner = false,
     this.uid,
+    this.photoBytes,
   });
   final String name;
   final bool submitted;
@@ -26,6 +29,7 @@ class RoomMember {
   final int? displayNumber;
   final bool isOwner;
   final String? uid;
+  final Uint8List? photoBytes;
 
   RoomMember copyWith({bool? submitted, String? summary}) => RoomMember(
     name: name,
@@ -35,6 +39,7 @@ class RoomMember {
     displayNumber: displayNumber,
     isOwner: isOwner,
     uid: uid,
+    photoBytes: photoBytes,
   );
 }
 

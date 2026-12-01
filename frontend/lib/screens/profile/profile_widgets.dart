@@ -158,25 +158,27 @@ class ProfileAvatar extends StatelessWidget {
   final double radius;
 
   @override
-  Widget build(BuildContext context) => CircleAvatar(
-    radius: radius,
-    backgroundColor: profileSky,
-    child: bytes == null
-        ? SizedBox.square(
-            dimension: radius * 2,
-            child: const CustomPaint(painter: _ProfileFacePainter()),
-          )
-        : ClipOval(
-            child: Image.memory(
-              bytes!,
-              width: radius * 2,
-              height: radius * 2,
-              fit: BoxFit.cover,
-              errorBuilder: (_, error, stack) =>
-                  Icon(Icons.person_outline, size: radius),
+  Widget build(BuildContext context) {
+    final face = SizedBox.square(
+      dimension: radius * 2,
+      child: const CustomPaint(painter: _ProfileFacePainter()),
+    );
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: profileSky,
+      child: bytes == null
+          ? face
+          : ClipOval(
+              child: Image.memory(
+                bytes!,
+                width: radius * 2,
+                height: radius * 2,
+                fit: BoxFit.cover,
+                errorBuilder: (_, error, stack) => face,
+              ),
             ),
-          ),
-  );
+    );
+  }
 }
 
 class _ProfileFacePainter extends CustomPainter {
