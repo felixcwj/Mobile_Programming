@@ -59,7 +59,7 @@ class _PlanitLoadingState extends State<PlanitLoading>
           ),
           const SizedBox(height: 24),
           RepaintBoundary(
-            AnimatedBuilder(
+            child: AnimatedBuilder(
               animation: _animation,
               builder: (context, _) => SizedBox(
                 height: 24,
