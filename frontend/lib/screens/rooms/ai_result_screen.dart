@@ -277,7 +277,6 @@ class AiResultScreen extends StatelessWidget {
                       child: Text(l10n(context).editMyPlanPreferences),
                     ),
                     if (controller.canGenerate(roomId) &&
-                        !room.recommendationStale &&
                         room.allSubmitted && room.date != null && room.course.isNotEmpty)
                       OutlinedButton(
                         onPressed: controller.isRecommending(roomId) ? null : () async {

@@ -858,3 +858,32 @@ def test_old_room_conditions_never_reappear_after_another_date_change(app_module
     assert not current({"preference_date_revision": 1}, legacy)
     assert current({"preference_date_revision": 1}, {**legacy, "date_revision": 1})
     assert not current({"preference_date_revision": 2}, {**legacy, "date_revision": 1})
+
+
+@pytest.mark.parametrize("has_alternative", [True, False])
+def test_regenerate_replaces_repeated_places_or_preserves_existing(app_module, has_alternative):
+    module = app_module
+    conditions = {
+        "previous_place_ids": ["old"],
+        "meeting_area": {"latitude": 37.54, "longitude": 127.05},
+        "start_time": "13:00",
+        "end_time": "14:00",
+        "date": "2031-01-01",
+        "budget_per_person": 10000,
+        "preferences": [{"activities": ["카페"]}],
+        "availability": {"alice": (module.clock_time(13), module.clock_time(14))},
+    }
+    original = {"stops": [{"place_id": "old", "attendee_uids": ["alice"]}]}
+    old = {"place_id": "old", "name": "기존 카페", "category": "카페",
+           "latitude": 37.54, "longitude": 127.05, "address": "서울 성동구"}
+    candidates = [old]
+    if has_alternative:
+        candidates.append({**old, "place_id": "new", "name": "새 카페"})
+        result = module._new_course_or_keep_previous(conditions, candidates, original)
+        assert result["stops"][0]["place_id"] == "new"
+        assert result["stops"][0]["attendee_uids"] == ["alice"]
+    else:
+        with pytest.raises(module.HTTPException) as error:
+            module._new_course_or_keep_previous(conditions, candidates, original)
+        assert error.value.status_code == 422
+    assert original["stops"][0]["place_id"] == "old"

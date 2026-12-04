@@ -84,6 +84,7 @@ _EN_ERRORS = {
     "이미 사용 중인 닉네임입니다.": "This nickname is already taken.",
     "이미 가입된 이메일입니다.": "This email is already registered.",
     "아이디 또는 비밀번호가 일치하지 않습니다.": "Incorrect ID or password.",
+    "조건에 맞는 다른 장소를 찾지 못했습니다. 기존 코스는 유지됩니다.": "No different places matched your preferences. The current itinerary was kept.",
     "방 이름은 30자 이하여야 합니다.": "Room names must be 30 characters or fewer.",
     "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.": "The date changed. Reopen the preferences screen.",
     "서울시 안에 있는 전철역 이름을 입력해 주세요.": "Enter a subway station in Seoul.",
@@ -1434,7 +1435,9 @@ def _verified_kakao_fallback(conditions: dict, candidates: list[dict]) -> dict:
         keys = synonyms.get(target, (target,))
         return any(term.casefold() in value for term in keys)
 
+    previous_ids = set(conditions.get("previous_place_ids", []))
     ranked_places = sorted(candidates, key=lambda place: (
+        place["place_id"] in previous_ids,
         _distance_km(area, place),
         str(place.get('place_id', '')),
     ))
@@ -1543,6 +1546,7 @@ async def _openrouter_course(conditions: dict, candidates: list[dict], *, includ
     instructions = (
         '한국어 모임 코스 설계자입니다. 제공된 candidate_places의 place_id만 사용하세요. '
         '새로운 장소 이름이나 ID를 만들지 마세요. 개인정보를 추론하지 마세요. '
+        'previous_place_ids가 있으면 이전 코스입니다. 조건을 지키면서 최소 한 곳을 다른 후보로 바꾸세요. '
         '조건의 공통 날짜, 시작/종료 시각, 1인 예산을 지키고 1~6개 장소를 시간순 배치하세요. '
         '각 활동별 소요시간 및 장소 간 이동시간 여유를 주세요. '
         '후보 좌표를 참고해 연속 장소 간 직선거리/시속 5km 기준보다 짧은 도보 이동 간격을 만들지 마세요. '
@@ -2028,11 +2032,37 @@ async def _regenerate_room(room_id: str, uid: str) -> dict:
             _active_recommendations.discard(room_id)
 
 
+def _new_course_or_keep_previous(conditions: dict, candidates: list[dict], plan: dict) -> dict:
+    previous_ids = set(conditions.get('previous_place_ids', []))
+    if not previous_ids or any(stop['place_id'] not in previous_ids for stop in plan['stops']):
+        return plan
+
+    try:
+        alternative = _verified_kakao_fallback(conditions, candidates)
+    except (HTTPException, ValueError):
+        alternative = None
+    if alternative and any(stop['place_id'] not in previous_ids for stop in alternative['stops']):
+        covered = {uid for stop in plan['stops'] for uid in stop.get('attendee_uids', [])}
+        alternative_coverage = {
+            uid for stop in alternative['stops'] for uid in stop.get('attendee_uids', [])
+        }
+        if covered <= alternative_coverage:
+            return alternative
+    raise HTTPException(422, '조건에 맞는 다른 장소를 찾지 못했습니다. 기존 코스는 유지됩니다.')
+
+
 async def _generate_room_course(room_id: str, uid: str, room_snap, lease_ref, lease_id: str) -> dict:
     conditions = await asyncio.to_thread(_collect_constraints, room_id, uid)
     conditions['meeting_area'] = await _select_meeting_area(conditions)
     candidates = await _candidate_places(conditions)
+    previous_ref = room_snap.reference.collection('recommendations').document('latest')
+    previous = (await asyncio.to_thread(previous_ref.get)).to_dict() or {}
+    conditions['previous_place_ids'] = list(dict.fromkeys(
+        stop['place_id'] for stop in (previous.get('plan') or {}).get('stops', [])
+        if isinstance(stop, dict) and stop.get('place_id')
+    ))
     plan = await _openrouter_course(conditions, candidates)
+    plan = _new_course_or_keep_previous(conditions, candidates, plan)
 
     # Do not overwrite with stale AI results if preferences changed meanwhile.
     latest = await asyncio.to_thread(_collect_constraints, room_id, uid)
