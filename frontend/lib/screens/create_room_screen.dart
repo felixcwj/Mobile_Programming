@@ -109,11 +109,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
       return;
     }
     final name = _nameController.text.trim();
-    final limitedName = LengthLimitingTextInputFormatter.truncate(
-      TextEditingValue(text: name),
-      _maxRoomNameLength,
-    );
-    if (limitedName.text != name) {
+    if (name.characters.length > _maxRoomNameLength) {
       showPlanitNotice(context, Text(l10n(context).roomNameLimit));
       return;
     }
