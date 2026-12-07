@@ -422,8 +422,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                             controller: _region,
                             onChanged: _suggestRegion,
                             maxLength: 100,
-                            maxLengthEnforcement: MaxLengthEnforcement
-                                .truncateAfterCompositionEnds,
+                            maxLengthEnforcement: MaxLengthEnforcement.enforced,
                             decoration: _decoration(
                               l10n(context).preferredArea,
                               hint: l10n(context).eGSeongsuJamsil,
@@ -469,8 +468,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                             key: const ValueKey('condition-activities'),
                             controller: _activities,
                             maxLength: 300,
-                            maxLengthEnforcement: MaxLengthEnforcement
-                                .truncateAfterCompositionEnds,
+                            maxLengthEnforcement: MaxLengthEnforcement.enforced,
                             minLines: 2,
                             maxLines: 4,
                             decoration: _decoration(
@@ -486,8 +484,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                             key: const ValueKey('condition-notes'),
                             controller: _notes,
                             maxLength: 1000,
-                            maxLengthEnforcement: MaxLengthEnforcement
-                                .truncateAfterCompositionEnds,
+                            maxLengthEnforcement: MaxLengthEnforcement.enforced,
                             minLines: 3,
                             maxLines: 5,
                             decoration: _decoration(

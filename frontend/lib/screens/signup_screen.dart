@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../l10n/planit_l10n.dart';
 
 import '../services/firebase_accounts.dart';
@@ -77,6 +78,7 @@ class _SignupScreenState extends State<SignupScreen> {
     children: [
       _SignupField(
         label: l10n(context).username,
+        maxLength: 12,
         icon: Icons.person_outline_rounded,
         controller: _id,
         hint: l10n(context).lettersNumbersOrUnderscores,
@@ -88,6 +90,7 @@ class _SignupScreenState extends State<SignupScreen> {
       ),
       _SignupField(
         label: l10n(context).email,
+        maxLength: 254,
         icon: Icons.mail_outline_rounded,
         controller: _email,
         keyboardType: TextInputType.emailAddress,
@@ -100,6 +103,7 @@ class _SignupScreenState extends State<SignupScreen> {
       ),
       _SignupField(
         label: l10n(context).password,
+        maxLength: 20,
         icon: Icons.lock_outline_rounded,
         controller: _password,
         hint: l10n(context).signupPasswordLength,
@@ -113,6 +117,7 @@ class _SignupScreenState extends State<SignupScreen> {
       ),
       _SignupField(
         label: l10n(context).confirmPassword,
+        maxLength: 20,
         icon: Icons.lock_person_outlined,
         obscureText: !_confirmVisible,
         visibilityToggle: () =>
@@ -229,12 +234,13 @@ class _SignupProfileScreenState extends State<_SignupProfileScreen> {
         const SizedBox(height: 24),
         _SignupField(
           label: l10n(context).nickname,
+          maxLength: 12,
           icon: Icons.badge_outlined,
           controller: _nickname,
           enabled: !_saving,
           hint: l10n(context).nicknameLength,
           validator: (value) =>
-              value.trim().length >= 2 && value.trim().length <= 12
+              value.trim().runes.length >= 2 && value.trim().runes.length <= 12
               ? null
               : l10n(context).enterANicknameWithCharacters,
         ),
@@ -347,6 +353,7 @@ class _SignupField extends StatelessWidget {
     this.obscureText = false,
     this.enabled = true,
     this.visibilityToggle,
+    required this.maxLength,
   });
 
   final String label;
@@ -359,12 +366,15 @@ class _SignupField extends StatelessWidget {
   final bool obscureText;
   final bool enabled;
   final VoidCallback? visibilityToggle;
+  final int maxLength;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 20),
     child: TextFormField(
       controller: controller,
+      maxLength: maxLength,
+      maxLengthEnforcement: MaxLengthEnforcement.enforced,
       enabled: enabled,
       keyboardType: keyboardType,
       autofillHints: autofillHints,
@@ -378,6 +388,7 @@ class _SignupField extends StatelessWidget {
       autovalidateMode: AutovalidateMode.onUserInteraction,
       decoration: InputDecoration(
         labelText: label,
+        counterText: '',
         hintText: hint,
         hintStyle: const TextStyle(color: Color(0xFF90A5B5), fontSize: 13),
         filled: true,

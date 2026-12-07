@@ -203,6 +203,7 @@ class _EditPreferencesScreenState extends State<EditPreferencesScreen> {
                           NumericDateTimeFormatter.date(),
                         ],
                         maxLength: 10,
+                        maxLengthEnforcement: MaxLengthEnforcement.enforced,
                         keyboardType: TextInputType.datetime,
                         decoration: InputDecoration(
                           labelText: l10n(context).dateOfBirth,
@@ -252,8 +253,7 @@ class _EditPreferencesScreenState extends State<EditPreferencesScreen> {
                         key: const ValueKey('livingArea'),
                         controller: _livingArea,
                         maxLength: 60,
-                        maxLengthEnforcement:
-                            MaxLengthEnforcement.truncateAfterCompositionEnds,
+                        maxLengthEnforcement: MaxLengthEnforcement.enforced,
                         decoration: InputDecoration(
                           labelText: l10n(context).neighborhood,
                           hintText: l10n(context).eGYeonnamDongMapoGuSeoul,

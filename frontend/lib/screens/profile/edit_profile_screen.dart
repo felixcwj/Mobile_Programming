@@ -181,16 +181,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         key: const ValueKey('nickname'),
                         controller: _nickname,
                         maxLength: 12,
-                        maxLengthEnforcement:
-                            MaxLengthEnforcement.truncateAfterCompositionEnds,
+                        maxLengthEnforcement: MaxLengthEnforcement.enforced,
                         decoration: InputDecoration(
                           labelText: l10n(context).nickname,
                           border: OutlineInputBorder(),
                         ),
                         validator: (v) =>
                             v == null ||
-                                v.trim().length < 2 ||
-                                v.trim().length > 12
+                                v.trim().runes.length < 2 ||
+                                v.trim().runes.length > 12
                             ? l10n(context).enterANicknameWithCharacters
                             : null,
                       ),

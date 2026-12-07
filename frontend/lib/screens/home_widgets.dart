@@ -35,6 +35,7 @@ class _JoinRoomDialogState extends State<JoinRoomDialog> {
         autofocus: true,
         textCapitalization: TextCapitalization.characters,
         maxLength: 7,
+        maxLengthEnforcement: MaxLengthEnforcement.enforced,
         inputFormatters: [
           FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9#@!]')),
         ],

@@ -308,8 +308,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                         fontWeight: FontWeight.w600,
                       ),
                       maxLength: 100,
-                      maxLengthEnforcement:
-                          MaxLengthEnforcement.truncateAfterCompositionEnds,
+                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       decoration: InputDecoration(
                         hintText: l10n(context).title,
                         counterText: '',
@@ -437,8 +436,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                       key: const ValueKey('event-location'),
                       controller: _location,
                       maxLength: 200,
-                      maxLengthEnforcement:
-                          MaxLengthEnforcement.truncateAfterCompositionEnds,
+                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       decoration: InputDecoration(
                         icon: Icon(Icons.location_on_outlined),
                         hintText: l10n(context).location,
@@ -451,8 +449,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                       key: const ValueKey('event-notes'),
                       controller: _notes,
                       maxLength: 2000,
-                      maxLengthEnforcement:
-                          MaxLengthEnforcement.truncateAfterCompositionEnds,
+                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       minLines: 2,
                       maxLines: 4,
                       decoration: InputDecoration(

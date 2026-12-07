@@ -220,6 +220,10 @@ void main() {
     await tester.pump();
     expect(controller.text, roomName);
 
+    // Mixed Korean/English paste is capped immediately as well.
+    await tester.enterText(field, List.filled(16, 'a한').join());
+    expect(controller.text, List.filled(15, 'a한').join());
+
     final prefix = List.filled(29, '가').join();
     tester.testTextInput.updateEditingValue(
       TextEditingValue(
@@ -237,7 +241,8 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(controller.value.composing, const TextRange(start: 29, end: 31));
+    expect(controller.text, '$prefix한');
+    expect(controller.text.characters.length, 30);
     tester.testTextInput.updateEditingValue(
       TextEditingValue(
         text: '$prefix한글',

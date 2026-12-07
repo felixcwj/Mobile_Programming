@@ -221,8 +221,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                           readOnly: _submitting,
                           keyboardType: TextInputType.text,
                           maxLength: _maxRoomNameLength,
-                          maxLengthEnforcement:
-                              MaxLengthEnforcement.truncateAfterCompositionEnds,
+                          maxLengthEnforcement: MaxLengthEnforcement.enforced,
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => FocusScope.of(context).unfocus(),
                           style: const TextStyle(

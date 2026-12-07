@@ -42,9 +42,9 @@ class _SupportScreenState extends State<SupportScreen> {
     // Validate controller values even if a field is scrolled out of view.
     final valid =
         _subject.text.trim().isNotEmpty &&
-        _subject.text.trim().length <= 100 &&
+        _subject.text.trim().runes.length <= 100 &&
         _message.text.trim().isNotEmpty &&
-        _message.text.trim().length <= 2000;
+        _message.text.trim().runes.length <= 2000;
     if (!valid) _notice(l10n(context).enterASubjectAndAMessage);
     return fieldsValid && valid;
   }
@@ -120,8 +120,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     key: const ValueKey('supportSubject'),
                     controller: _subject,
                     maxLength: 100,
-                    maxLengthEnforcement:
-                        MaxLengthEnforcement.truncateAfterCompositionEnds,
+                    maxLengthEnforcement: MaxLengthEnforcement.enforced,
                     enabled: !_opening,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
@@ -137,8 +136,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     key: const ValueKey('supportMessage'),
                     controller: _message,
                     maxLength: 2000,
-                    maxLengthEnforcement:
-                        MaxLengthEnforcement.truncateAfterCompositionEnds,
+                    maxLengthEnforcement: MaxLengthEnforcement.enforced,
                     minLines: 6,
                     maxLines: 10,
                     enabled: !_opening,

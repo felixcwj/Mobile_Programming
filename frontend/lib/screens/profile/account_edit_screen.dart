@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../l10n/planit_l10n.dart';
 import '../../widgets/planit_notice.dart';
 
@@ -110,6 +111,7 @@ class _AccountEditScreenState extends State<AccountEditScreen> {
                       autocorrect: false,
                       enableSuggestions: false,
                       maxLength: widget.editPassword ? 20 : 12,
+                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       decoration: InputDecoration(
                         labelText: widget.editPassword
                             ? l10n(context).newPassword
@@ -118,7 +120,7 @@ class _AccountEditScreenState extends State<AccountEditScreen> {
                       ),
                       validator: (v) {
                         if (widget.editPassword) {
-                          return (v?.length ?? 0) < 8
+                          return (v?.runes.length ?? 0) < 8 || (v?.runes.length ?? 0) > 20
                               ? l10n(context).enterAtLeastCharacters
                               : null;
                         }
@@ -133,6 +135,8 @@ class _AccountEditScreenState extends State<AccountEditScreen> {
                       const SizedBox(height: 20),
                       TextFormField(
                         controller: _confirm,
+                        maxLength: 20,
+                        maxLengthEnforcement: MaxLengthEnforcement.enforced,
                         obscureText: true,
                         autocorrect: false,
                         enableSuggestions: false,
