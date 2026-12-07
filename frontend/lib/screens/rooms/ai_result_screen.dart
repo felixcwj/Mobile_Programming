@@ -105,7 +105,7 @@ class AiResultScreen extends StatelessWidget {
             ? l10n(context).confirmedItinerary
             : l10n(context).aiRecommendations,
         child: PlanitLoadingOverlay(
-          loading: controller.isConfirming(roomId) || controller.isRecommending(roomId),
+          loading: controller.isConfirming(roomId) || controller.isSubmittingRecommendation(roomId),
           message: controller.isRecommending(roomId)
               ? l10n(context).generatingAiRecommendations
               : l10n(context).confirming,
@@ -288,7 +288,9 @@ class AiResultScreen extends StatelessWidget {
                             }
                           }
                         },
-                        child: Text(l10n(context).regenerateAiRecommendations),
+                        child: Text(controller.isRecommending(roomId)
+                            ? l10n(context).generatingAiRecommendations
+                            : l10n(context).regenerateAiRecommendations),
                       ),
                   ],
                 ),
@@ -305,6 +307,7 @@ class AiResultScreen extends StatelessWidget {
                     !confirmed &&
                         controller.canConfirm(roomId) &&
                         !controller.isConfirming(roomId) &&
+                        !controller.isRecommending(roomId) &&
                         room.allSubmitted &&
                         room.course.isNotEmpty
                     ? () => _confirm(context)

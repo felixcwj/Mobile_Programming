@@ -6,6 +6,25 @@ import 'package:http/testing.dart';
 import 'package:meetsync/services/planit_api.dart';
 
 void main() {
+  test('API forwards language and preserves the recommendation busy code', () async {
+    final original = PlanitApi.languageCode;
+    addTearDown(() => PlanitApi.languageCode = original);
+    PlanitApi.languageCode = 'en';
+    final api = PlanitApi(
+      baseUrlOverride: 'https://planit.example.com',
+      authToken: () async => 'test',
+      client: MockClient((request) async {
+        expect(request.headers['accept-language'], 'en');
+        return http.Response(jsonEncode({'detail': {
+          'code': 'recommendation_in_progress',
+          'message': 'An itinerary is already being generated for this room. Please wait.',
+        }}), 429);
+      }),
+    );
+    await expectLater(api.request('POST', '/rooms/r1/recommend'),
+      throwsA(isA<PlanitApiException>().having((e) => e.recommendationInProgress, 'busy', true)));
+  });
+
   test('signup fields are sent intact to the authoritative API', () async {
     final client = MockClient((request) async {
       expect(request.method, 'POST');

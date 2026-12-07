@@ -887,3 +887,24 @@ def test_regenerate_replaces_repeated_places_or_preserves_existing(app_module, h
             module._new_course_or_keep_previous(conditions, candidates, original)
         assert error.value.status_code == 422
     assert original["stops"][0]["place_id"] == "old"
+
+
+def test_recommendation_generation_lease_expiry(app_module):
+    now = datetime.now(timezone.utc)
+    assert app_module._generation_is_active({'id': 'job', 'expires_at': now + timedelta(seconds=1)}, now)
+    assert not app_module._generation_is_active({'id': 'job', 'expires_at': now}, now)
+    assert not app_module._generation_is_active({}, now)
+
+
+def test_recommendation_busy_errors_follow_request_language(app_module, monkeypatch):
+    async def busy(room_id, uid):
+        raise app_module.HTTPException(429, {'code': 'recommendation_in_progress',
+            'message': '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.'})
+    monkeypatch.setattr(app_module, '_regenerate_room', busy)
+    app_module.app.dependency_overrides[app_module.current_user] = lambda: {'uid': 'alice'}
+    client = TestClient(app_module.app)
+    for language, expected in [('en', 'An itinerary is already being generated for this room. Please wait.'),
+                               ('ko', '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.')]:
+        response = client.post('/rooms/r1/recommend', headers={'Accept-Language': language})
+        assert response.status_code == 429
+        assert response.json()['detail'] == {'code': 'recommendation_in_progress', 'message': expected}

@@ -86,6 +86,13 @@ _EN_ERRORS = {
     "아이디 또는 비밀번호가 일치하지 않습니다.": "Incorrect ID or password.",
     "조건에 맞는 다른 장소를 찾지 못했습니다. 기존 코스는 유지됩니다.": "No different places matched your preferences. The current itinerary was kept.",
     "방 이름은 30자 이하여야 합니다.": "Room names must be 30 characters or fewer.",
+    "이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.": "An itinerary is already being generated for this room. Please wait.",
+    "추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.": "The recommendation service is busy. Please try again later.",
+    "추천 생성 시간이 초과되었습니다.": "Generating the itinerary timed out. Please try again.",
+    "추천 서버가 일시적으로 응답하지 않습니다.": "The recommendation service is temporarily unavailable.",
+    "코스 생성은 방장만 할 수 있습니다.": "Only the host can generate an itinerary.",
+    "AI 추천 생성 중 조건이 변경되었습니다. 다시 실행해 주세요.": "Preferences changed while generating the itinerary. Please try again.",
+    "추천 생성 중 약속이 변경되었습니다. 다시 시도해 주세요.": "The plan changed while generating the itinerary. Please try again.",
     "약속 날짜가 변경되었습니다. 조건 화면을 다시 열어 주세요.": "The date changed. Reopen the preferences screen.",
     "서울시 안에 있는 전철역 이름을 입력해 주세요.": "Enter a subway station in Seoul.",
     "서비스 제공 가능 지역이 아닙니다.": "This location is outside our service area.",
@@ -572,11 +579,31 @@ def create_room(body: CreateRoomRequest, user: Annotated[dict, Depends(current_u
     raise HTTPException(503, "초대 코드 생성에 실패했습니다.")
 
 
+def _generation_is_active(lease: dict, now: datetime) -> bool:
+    expires_at = lease.get('expires_at')
+    return bool(lease.get('id') and isinstance(expires_at, datetime)
+                and expires_at.tzinfo is not None and expires_at > now)
+
+
 @app.get("/rooms", tags=["Rooms"])
 def list_my_rooms(user: Annotated[dict, Depends(current_user)]):
     try:
-        results = db.collection("rooms").where("member_uids", "array_contains", user["uid"]).stream()
+        results = list(db.collection("rooms").where("member_uids", "array_contains", user["uid"]).stream())
         rooms = [_room_data(snap) for snap in results]
+        # Read the existing distributed generation leases in one batch. This
+        # does not change the room update_time used by stale-result protection.
+        refs = {snap.reference.collection('recommendations').document('generation').path:
+                snap.reference.collection('recommendations').document('generation')
+                for snap in results}
+        active = set()
+        if refs:
+            now = datetime.now(timezone.utc)
+            active = {lease.reference.path for lease in db.get_all(list(refs.values()))
+                      if _generation_is_active(lease.to_dict() or {}, now)}
+        for room in rooms:
+            room['recommendation_generating'] = (
+                f"rooms/{room['room_id']}/recommendations/generation" in active
+            )
     except GoogleAPICallError:
         raise HTTPException(503, "방 목록 조회에 실패했습니다.")
     rooms.sort(key=lambda x: x["created_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
@@ -1990,8 +2017,12 @@ async def _regenerate_room(room_id: str, uid: str) -> dict:
         raise HTTPException(403, '코스 생성은 방장만 할 수 있습니다.')
     if room.get('confirmed_appointment'):
         raise HTTPException(409, '이미 확정된 약속입니다.')
-    if room_id in _active_recommendations or len(_active_recommendations) >= _MAX_ACTIVE_RECOMMENDATIONS:
-        raise HTTPException(429, '추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.')
+    if room_id in _active_recommendations:
+        raise HTTPException(429, {'code': 'recommendation_in_progress',
+                                  'message': '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.'})
+    if len(_active_recommendations) >= _MAX_ACTIVE_RECOMMENDATIONS:
+        raise HTTPException(429, {'code': 'recommendation_service_busy',
+                                  'message': '추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.'})
     _active_recommendations.add(room_id)
     lease_ref = room_snap.reference.collection('recommendations').document('generation')
     lease_id = uuid4().hex
@@ -2000,8 +2031,9 @@ async def _regenerate_room(room_id: str, uid: str) -> dict:
     def acquire(transaction):
         lease = lease_ref.get(transaction=transaction).to_dict() or {}
         now = datetime.now(timezone.utc)
-        if lease.get('expires_at', now) > now:
-            raise HTTPException(429, '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.')
+        if _generation_is_active(lease, now):
+            raise HTTPException(429, {'code': 'recommendation_in_progress',
+                                      'message': '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.'})
         transaction.set(lease_ref, {'id': lease_id, 'expires_at': now + timedelta(minutes=4)})
 
     @firestore.transactional
@@ -2088,7 +2120,9 @@ async def _generate_room_course(room_id: str, uid: str, room_snap, lease_ref, le
         def publish(transaction):
             live = room_ref.get(transaction=transaction)
             lease = lease_ref.get(transaction=transaction).to_dict() or {}
-            if not live.exists or live.update_time != room_snap.update_time or lease.get('id') != lease_id:
+            if (not live.exists or live.update_time != room_snap.update_time or
+                    lease.get('id') != lease_id or
+                    not _generation_is_active(lease, datetime.now(timezone.utc))):
                 raise HTTPException(409, '추천 생성 중 약속이 변경되었습니다. 다시 시도해 주세요.')
             transaction.set(room_ref.collection('recommendations').document('latest'), result)
             transaction.update(room_ref, {'updated_at': firestore.SERVER_TIMESTAMP})

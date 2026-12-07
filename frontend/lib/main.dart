@@ -94,7 +94,9 @@ class _MeetSyncAppState extends State<MeetSyncApp> {
     );
   }
 
-  Widget _app(Locale locale) => MaterialApp(
+  Widget _app(Locale locale) {
+    PlanitApi.languageCode = locale.languageCode;
+    return MaterialApp(
     navigatorKey: _navigator,
     scaffoldMessengerKey: _messages,
     locale: locale,
@@ -104,5 +106,6 @@ class _MeetSyncAppState extends State<MeetSyncApp> {
     debugShowCheckedModeBanner: false,
     theme: planitTheme(ThemeData(useMaterial3: true)),
     home: widget.home ?? LoginScreen(accounts: widget.accounts),
-  );
+    );
+  }
 }

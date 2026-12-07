@@ -47,13 +47,32 @@ String displayLabel(BuildContext context, String label) {
 }
 
 String displayError(BuildContext context, Object error) {
-  if (error case PlanitApiException(isServerMessage: true)) {
-    return error.message;
-  }
-  if (error case AccountException(isServerMessage: true)) {
-    return error.message;
-  }
   final strings = l10n(context);
+  final korean = strings.localeName == 'ko';
+  if (error is PlanitApiException && error.recommendationInProgress) {
+    return strings.generatingAiRecommendations;
+  }
+  if (error is PlanitApiException || error is AccountException) {
+    final raw = error is PlanitApiException ? error.message : (error as AccountException).message;
+    const translations = {
+      '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.': 'An itinerary is already being generated for this room. Please wait.',
+      '추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.': 'The recommendation service is busy. Please try again later.',
+      '추천 생성 시간이 초과되었습니다.': 'Generating the itinerary timed out. Please try again.',
+      '추천 서버가 일시적으로 응답하지 않습니다.': 'The recommendation service is temporarily unavailable.',
+      '코스 생성은 방장만 할 수 있습니다.': 'Only the host can generate an itinerary.',
+      '조건에 맞는 다른 장소를 찾지 못했습니다. 기존 코스는 유지됩니다.': 'No different places matched your preferences. The current itinerary was kept.',
+      'AI 추천 생성 중 조건이 변경되었습니다. 다시 실행해 주세요.': 'Preferences changed while generating the itinerary. Please try again.',
+      '추천 생성 중 약속이 변경되었습니다. 다시 시도해 주세요.': 'The plan changed while generating the itinerary. Please try again.',
+    };
+    for (final entry in translations.entries) {
+      if (raw == entry.key || raw == entry.value) return korean ? entry.key : entry.value;
+    }
+    final serverMessage = error is PlanitApiException ? error.isServerMessage : (error as AccountException).isServerMessage;
+    if (serverMessage) {
+      final containsKorean = RegExp(r'[가-힣ㄱ-ㅎㅏ-ㅣ]').hasMatch(raw);
+      return containsKorean == korean ? raw : strings.couldNotCompleteTheRequest;
+    }
+  }
   final message = switch (error) {
     PlanitApiException() => error.message,
     AccountException() => error.message,

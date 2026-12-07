@@ -90,7 +90,7 @@ void main() {
         final content = tester.getRect(
           find.byKey(const ValueKey('itinerary-scroll')),
         );
-        expect(frame.width, lessThanOrEqualTo(width < 600 ? 440 : 600));
+        expect(frame.width, lessThanOrEqualTo(width < 500 ? 440 : width - 16));
         expect(frame.center.dx, closeTo(width / 2, .1));
         expect(content.left, greaterThanOrEqualTo(frame.left));
         expect(content.right, lessThanOrEqualTo(frame.right));

@@ -21,7 +21,9 @@ class RoomsController extends ChangeNotifier {
   final Map<String, String> _roomOwners = {};
   final Set<String> _confirming = {};
   final Set<String> _recommending = {};
-  bool isRecommending(String id) => _recommending.contains(id);
+  final Set<String> _remoteRecommending = {};
+  bool isSubmittingRecommendation(String id) => _recommending.contains(id);
+  bool isRecommending(String id) => _recommending.contains(id) || _remoteRecommending.contains(id);
   bool canConfirm(String id) => !online || (api?.currentUserId != null && _roomOwners[id] == api?.currentUserId);
   bool canGenerate(String id) => canConfirm(id);
   bool isConfirming(String id) => _confirming.contains(id);
@@ -199,10 +201,21 @@ class RoomsController extends ChangeNotifier {
     final revisions = <String, String>{};
     final owners = <String, String>{};
     final list = await service.listRooms();
-    final revision = list.map((room) => (room['room_id'], room['updated_at'])).join('|');
+    final remoteRecommending = list.where((room) => room['recommendation_generating'] == true)
+        .map((room) => room['room_id'].toString()).toSet();
+    final revision = '${PlanitApi.languageCode}|' + list.map((room) =>
+        (room['room_id'], room['updated_at'], room['recommendation_generating'])).join('|');
     if (_disposed || startGeneration != _refreshGeneration ||
         (onlyIfChanged && revision == _roomListRevision)) return;
     final generation = onlyIfChanged ? ++_refreshGeneration : startGeneration;
+    // Lock immediately when a new active lease is observed; unlock after the
+    // refreshed itinerary has been applied below.
+    final newlyActive = remoteRecommending.difference(_remoteRecommending);
+    if (newlyActive.isNotEmpty) {
+      _remoteRecommending.addAll(newlyActive);
+      for (final id in newlyActive) { _recommendationIssues.remove(id); }
+      notifyListeners();
+    }
     Map<String, dynamic> appointments = {};
     try {
       appointments = await service.request('GET', '/calendar/room-appointments');
@@ -407,7 +420,8 @@ class RoomsController extends ChangeNotifier {
     _failedRoomIds..clear()..addAll(failedRooms);
     _roomListRevision = failedRooms.isEmpty ? revision : null;
     final visibleIds = restored.map((room) => room.id).toSet();
-    _recommendationIssues.removeWhere((id, _) => !visibleIds.contains(id));
+    _recommendationIssues.removeWhere((id, _) => !visibleIds.contains(id) || remoteRecommending.contains(id));
+    _remoteRecommending..clear()..addAll(remoteRecommending);
     _rooms..clear()..addAll(restored);
     logRoomCreation('room refresh applied count=${_rooms.length}');
     notifyListeners();
@@ -560,7 +574,8 @@ class RoomsController extends ChangeNotifier {
     if (!canGenerate(roomId)) {
       throw const PlanitApiException('코스 생성은 방장만 할 수 있습니다.');
     }
-    if (_recommending.contains(roomId)) return;
+    if (_disposed || isRecommending(roomId)) return;
+    _recommendationIssues.remove(roomId);
     _recommending.add(roomId);
     if (!_disposed) notifyListeners();
     try {
@@ -570,7 +585,20 @@ class RoomsController extends ChangeNotifier {
       _recommendationIssues.remove(roomId);
       await refresh();
     } on PlanitApiException catch (error) {
-      _recommendationIssues[roomId] = error;
+      if (_disposed) return;
+      if (error.recommendationInProgress) {
+        _remoteRecommending.add(roomId);
+        _roomListRevision = null;
+        try { await refresh(); } on PlanitApiException { /* Recheck on next sync. */ }
+        return;
+      }
+      if (error.mayHaveReachedServer) {
+        try {
+          await refresh();
+          if (_remoteRecommending.contains(roomId)) return;
+        } on PlanitApiException { /* Surface the original failure. */ }
+      }
+      if (!_disposed) _recommendationIssues[roomId] = error;
       rethrow;
     } finally {
       _recommending.remove(roomId);
@@ -630,6 +658,7 @@ class RoomsController extends ChangeNotifier {
     _revisions.remove(roomId);
     _failedRoomIds.remove(roomId);
     _recommendationIssues.remove(roomId);
+    _remoteRecommending.remove(roomId);
     _roomListRevision = null;
     notifyListeners();
   }

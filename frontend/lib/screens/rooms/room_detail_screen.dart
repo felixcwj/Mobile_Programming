@@ -180,7 +180,7 @@ class RoomDetailScreen extends StatelessWidget {
       return RoomPageScaffold(
         title: l10n(context).ourPlan,
         child: PlanitLoadingOverlay(
-          loading: controller.isRecommending(roomId),
+          loading: controller.isSubmittingRecommendation(roomId),
           message: l10n(context).generatingAiRecommendations,
           child: ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -303,7 +303,12 @@ class RoomDetailScreen extends StatelessWidget {
                 ),
               if (controller.online && room.status == RoomStatus.confirmed && room.course.isEmpty)
                 Text(korean ? '확정 당시 코스 기록을 불러올 수 없습니다.' : 'The original confirmed itinerary is unavailable.'),
-              if (controller.online && room.status != RoomStatus.confirmed && room.course.isEmpty)
+              if (controller.isRecommending(roomId))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(l10n(context).generatingAiRecommendations),
+                ),
+              if (controller.online && !controller.isRecommending(roomId) && room.status != RoomStatus.confirmed && room.course.isEmpty)
                 Text(room.date == null
                         ? (korean ? '방장이 약속 날짜를 설정하면 조건을 입력할 수 있어요.' : 'Waiting for the host to set the date.')
                         : !room.allSubmitted
@@ -311,7 +316,7 @@ class RoomDetailScreen extends StatelessWidget {
                             : controller.canGenerate(roomId)
                                 ? (korean ? '아래 버튼에서 코스를 생성할 수 있어요.' : 'Generate an itinerary using the button below.')
                                 : (korean ? '방장이 코스를 생성하면 여기서 함께 볼 수 있어요.' : 'The itinerary will appear here when the host creates it.')),
-              if (issue != null && room.status != RoomStatus.confirmed)
+              if (issue != null && !controller.isRecommending(roomId) && room.status != RoomStatus.confirmed)
                 Text('${displayError(context, issue)} ${l10n(context).recommendationRetryHint}'),
               if (me != null) ...[
                 if (controller.online)

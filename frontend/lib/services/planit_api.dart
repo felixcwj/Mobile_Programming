@@ -20,6 +20,7 @@ class PlanitApi {
   final Future<String?> Function() _authToken;
   final bool _managesSession;
   static final sessionExpired = ValueNotifier<int>(0);
+  static String languageCode = 'en';
 
   static String newRequestId() {
     final random = Random.secure();
@@ -70,7 +71,10 @@ class PlanitApi {
     late final http.Response response;
     try {
       final url = _url(path, query);
-      final headers = <String, String>{'Content-Type': 'application/json'};
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        'Accept-Language': languageCode,
+      };
       if (authenticated) {
         final token = await _authToken().timeout(timeout);
         if (token == null) {
@@ -144,6 +148,7 @@ class PlanitApi {
       throw PlanitApiException(
         message ?? '요청을 처리하지 못했습니다.',
         statusCode: response.statusCode,
+        code: detail is Map ? detail['code']?.toString() : null,
         isServerMessage: message != null,
         mayHaveReachedServer: response.statusCode == 408 || response.statusCode >= 500,
       );
@@ -192,7 +197,11 @@ class PlanitApi {
 }
 
 class PlanitApiException implements Exception {
-  const PlanitApiException(this.message, {this.statusCode, this.isServerMessage = false, this.mayHaveReachedServer = false});
+  const PlanitApiException(this.message, {this.statusCode, this.code, this.isServerMessage = false, this.mayHaveReachedServer = false});
+  final String? code;
+  bool get recommendationInProgress => code == 'recommendation_in_progress' ||
+      (statusCode == 429 && (message == '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.' ||
+          message == 'An itinerary is already being generated for this room. Please wait.'));
   final bool mayHaveReachedServer;
   final bool isServerMessage;
   final String message;
