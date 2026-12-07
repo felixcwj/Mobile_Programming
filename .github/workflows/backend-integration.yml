@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - feature/backend-integration
+      - '1129_01'
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-integration.yml'
   pull_request:
     paths:
       - "backend/**"

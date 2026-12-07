@@ -38,6 +38,10 @@ jobs:
         if: github.ref_name == '1129_01'
         working-directory: frontend
         run: flutter test test/login_loading_test.dart test/profile_test.dart test/classroom_tablet_test.dart
+      - name: Room generation recovery and input regression
+        if: github.ref_name == '1129_01'
+        working-directory: frontend
+        run: flutter test test/recommendation_recovery_test.dart test/planit_api_contract_test.dart test/input_length_formatters_test.dart test/room_creation_regression_test.dart
       - name: Build Android debug APK
         if: github.ref_name != '1129_01'
         working-directory: frontend
