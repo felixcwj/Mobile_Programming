@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../widgets/input_length_formatters.dart';
 import '../../l10n/planit_l10n.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/support_config.dart';
@@ -119,6 +120,7 @@ class _SupportScreenState extends State<SupportScreen> {
                   TextFormField(
                     key: const ValueKey('supportSubject'),
                     controller: _subject,
+                    inputFormatters: const [CodePointLimitFormatter(100)],
                     maxLength: 100,
                     maxLengthEnforcement: MaxLengthEnforcement.enforced,
                     enabled: !_opening,
@@ -135,6 +137,7 @@ class _SupportScreenState extends State<SupportScreen> {
                   TextFormField(
                     key: const ValueKey('supportMessage'),
                     controller: _message,
+                    inputFormatters: const [CodePointLimitFormatter(2000)],
                     maxLength: 2000,
                     maxLengthEnforcement: MaxLengthEnforcement.enforced,
                     minLines: 6,

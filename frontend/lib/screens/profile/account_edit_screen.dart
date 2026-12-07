@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../widgets/input_length_formatters.dart';
 import '../../l10n/planit_l10n.dart';
 import '../../widgets/planit_notice.dart';
 
@@ -110,6 +111,7 @@ class _AccountEditScreenState extends State<AccountEditScreen> {
                       obscureText: widget.editPassword,
                       autocorrect: false,
                       enableSuggestions: false,
+                      inputFormatters: [CodePointLimitFormatter(widget.editPassword ? 20 : 12)],
                       maxLength: widget.editPassword ? 20 : 12,
                       maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       decoration: InputDecoration(
@@ -135,6 +137,7 @@ class _AccountEditScreenState extends State<AccountEditScreen> {
                       const SizedBox(height: 20),
                       TextFormField(
                         controller: _confirm,
+                        inputFormatters: const [CodePointLimitFormatter(20)],
                         maxLength: 20,
                         maxLengthEnforcement: MaxLengthEnforcement.enforced,
                         obscureText: true,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../widgets/input_length_formatters.dart';
 import '../../l10n/planit_l10n.dart';
 import '../../models/user_profile.dart';
 import '../../services/profile_repository.dart';
@@ -252,6 +253,7 @@ class _EditPreferencesScreenState extends State<EditPreferencesScreen> {
                       TextFormField(
                         key: const ValueKey('livingArea'),
                         controller: _livingArea,
+                        inputFormatters: const [CodePointLimitFormatter(60)],
                         maxLength: 60,
                         maxLengthEnforcement: MaxLengthEnforcement.enforced,
                         decoration: InputDecoration(

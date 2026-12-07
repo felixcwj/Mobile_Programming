@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../widgets/input_length_formatters.dart';
 import '../l10n/planit_l10n.dart';
 import '../models/calendar_event.dart';
 import '../services/planit_api.dart';
@@ -220,6 +221,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                           controller: _nameController,
                           readOnly: _submitting,
                           keyboardType: TextInputType.text,
+                          inputFormatters: const [CodePointLimitFormatter(512)],
                           maxLength: _maxRoomNameLength,
                           maxLengthEnforcement: MaxLengthEnforcement.enforced,
                           textInputAction: TextInputAction.done,

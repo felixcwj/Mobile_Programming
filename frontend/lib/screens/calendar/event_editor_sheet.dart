@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../widgets/input_length_formatters.dart';
 import '../../l10n/planit_l10n.dart';
 
 import '../../models/calendar_event.dart';
@@ -307,6 +308,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                         fontSize: 30,
                         fontWeight: FontWeight.w600,
                       ),
+                      inputFormatters: const [CodePointLimitFormatter(100)],
                       maxLength: 100,
                       maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       decoration: InputDecoration(
@@ -435,6 +437,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                     TextFormField(
                       key: const ValueKey('event-location'),
                       controller: _location,
+                      inputFormatters: const [CodePointLimitFormatter(200)],
                       maxLength: 200,
                       maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       decoration: InputDecoration(
@@ -448,6 +451,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                     TextFormField(
                       key: const ValueKey('event-notes'),
                       controller: _notes,
+                      inputFormatters: const [CodePointLimitFormatter(2000)],
                       maxLength: 2000,
                       maxLengthEnforcement: MaxLengthEnforcement.enforced,
                       minLines: 2,

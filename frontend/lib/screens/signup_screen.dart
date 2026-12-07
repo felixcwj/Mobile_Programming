@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../widgets/input_length_formatters.dart';
 import '../l10n/planit_l10n.dart';
 
 import '../services/firebase_accounts.dart';
@@ -373,6 +374,7 @@ class _SignupField extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 20),
     child: TextFormField(
       controller: controller,
+      inputFormatters: [CodePointLimitFormatter(maxLength)],
       maxLength: maxLength,
       maxLengthEnforcement: MaxLengthEnforcement.enforced,
       enabled: enabled,

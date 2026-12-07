@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../widgets/input_length_formatters.dart';
 import '../../l10n/planit_l10n.dart';
 
 import '../../services/planit_api.dart';
@@ -175,7 +176,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
         .toList();
     if (activities.isEmpty ||
         activities.length > 10 ||
-        activities.any((a) => a.length > 40)) {
+        activities.any((a) => a.runes.length > 40)) {
       showPlanitNotice(
         context,
         Text(l10n(context).enterActivitiesSeparatedByCommas),
@@ -421,6 +422,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                             key: const ValueKey('condition-region'),
                             controller: _region,
                             onChanged: _suggestRegion,
+                            inputFormatters: const [CodePointLimitFormatter(100)],
                             maxLength: 100,
                             maxLengthEnforcement: MaxLengthEnforcement.enforced,
                             decoration: _decoration(
@@ -467,6 +469,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                           TextFormField(
                             key: const ValueKey('condition-activities'),
                             controller: _activities,
+                            inputFormatters: const [CodePointLimitFormatter(300), ActivityListLimitFormatter()],
                             maxLength: 300,
                             maxLengthEnforcement: MaxLengthEnforcement.enforced,
                             minLines: 2,
@@ -483,6 +486,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                           TextFormField(
                             key: const ValueKey('condition-notes'),
                             controller: _notes,
+                            inputFormatters: const [CodePointLimitFormatter(1000)],
                             maxLength: 1000,
                             maxLengthEnforcement: MaxLengthEnforcement.enforced,
                             minLines: 3,

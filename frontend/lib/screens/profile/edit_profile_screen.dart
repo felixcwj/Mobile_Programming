@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../widgets/input_length_formatters.dart';
 import '../../l10n/planit_l10n.dart';
 import '../../models/user_profile.dart';
 import '../../services/profile_repository.dart';
@@ -180,6 +181,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       child: TextFormField(
                         key: const ValueKey('nickname'),
                         controller: _nickname,
+                        inputFormatters: const [CodePointLimitFormatter(12)],
                         maxLength: 12,
                         maxLengthEnforcement: MaxLengthEnforcement.enforced,
                         decoration: InputDecoration(
