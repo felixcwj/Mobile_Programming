@@ -694,7 +694,7 @@ def test_kakao_region_checks_seoul_stations_only(app_module, monkeypatch):
 
         async def get(self, url, headers, params):
             query = params["query"]
-            if query in {"성수역", "홍대입구역", "정자역"}:
+            if query in {"성수역", "홍대입구역", "정자역", "망원역", "서울역", "시청역", "여의도역"}:
                 assert params["category_group_code"] == "SW8"
                 name = query
                 return Response([{
@@ -721,6 +721,15 @@ def test_kakao_region_checks_seoul_stations_only(app_module, monkeypatch):
     try:
         client = TestClient(module.app)
         assert client.get("/places/validate-region", params={"query": "Hongdae"}).json()["resolved_region"] == "홍대입구역"
+        for english, korean in [
+            ("mangwon", "망원역"), ("Mangwon Station", "망원역"),
+            ("Seoul Station", "서울역"), ("SEOUL  STATION", "서울역"),
+            ("City Hall", "시청역"), ("Yeouido Station", "여의도역"),
+            ("성수", "성수역"),
+        ]:
+            response = client.get("/places/validate-region", params={"query": english})
+            assert response.status_code == 200
+            assert response.json()["resolved_region"] == korean
         for invalid in ("Paris", "ㅁㄴㅇㄹ"):
             response = client.get("/places/validate-region", params={"query": invalid})
             assert response.status_code == 200
