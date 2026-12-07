@@ -3,11 +3,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:meetsync/l10n/language_settings.dart';
+import 'package:meetsync/l10n/planit_l10n.dart';
+import 'package:meetsync/models/plan_room.dart';
+import 'package:meetsync/services/planit_api.dart';
+import 'package:meetsync/l10n/generated/app_localizations.dart';
 import 'package:meetsync/main.dart';
 import 'package:meetsync/screens/profile/profile_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('room status and system errors are localized in English', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Builder(builder: (context) => Column(children: [
+        for (final status in RoomStatus.values)
+          Text(displayLabel(context, status.label)),
+        Text(displayError(context, const PlanitApiException('새로운 서버 오류입니다.'))),
+        Text(displayError(context, const PlanitApiException('약속 정보를 불러오지 못했습니다. 다시 열어 주세요.'))),
+        Text(displayMemberName(context, const RoomMember(name: '참여자 2', submitted: false, displayNumber: 2))),
+      ])),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Collecting preferences'), findsOneWidget);
+    expect(find.text('View suggested itinerary'), findsOneWidget);
+    expect(find.text('Plan confirmed'), findsOneWidget);
+    expect(find.text('Member 2'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'[가-힣]')), findsNothing);
+  });
 
   testWidgets('first launch uses English on a Korean device', (tester) async {
     SharedPreferences.setMockInitialValues({});

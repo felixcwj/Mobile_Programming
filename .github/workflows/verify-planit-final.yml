@@ -41,7 +41,7 @@ jobs:
       - name: Room generation recovery and input regression
         if: github.ref_name == '1129_01'
         working-directory: frontend
-        run: flutter test test/recommendation_recovery_test.dart test/planit_api_contract_test.dart test/input_length_formatters_test.dart test/room_creation_regression_test.dart
+        run: flutter test test/recommendation_recovery_test.dart test/planit_api_contract_test.dart test/input_length_formatters_test.dart test/room_creation_regression_test.dart test/language_settings_test.dart
       - name: Build Android debug APK
         if: github.ref_name != '1129_01'
         working-directory: frontend

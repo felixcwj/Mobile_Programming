@@ -338,7 +338,7 @@ class _RoomConditionsScreenState extends State<RoomConditionsScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  _loadError!,
+                                  displayError(context, PlanitApiException(_loadError!)),
                                   style: const TextStyle(height: 1.5),
                                 ),
                               ),

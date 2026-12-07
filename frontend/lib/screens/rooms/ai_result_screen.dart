@@ -132,7 +132,7 @@ class AiResultScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                '${room.title}\n${roomDate(room.date, context: context)} · ${room.region}',
+                '${room.title}\n${roomDate(room.date, context: context)} · ${displayLabel(context, room.region)}',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: roomMuted, height: 1.7),
               ),
@@ -228,7 +228,7 @@ class AiResultScreen extends StatelessWidget {
                                 if (room.members.any((member) => room.course[i].attendeeUids.contains(member.uid)))
                                   Text(
                                     '${korean ? '참여 가능' : 'Available'} · '
-                                    '${room.members.where((member) => room.course[i].attendeeUids.contains(member.uid)).map((member) => member.name).join(', ')}',
+                                    '${room.members.where((member) => room.course[i].attendeeUids.contains(member.uid)).map((member) => displayMemberName(context, member)).join(', ')}',
                                     style: const TextStyle(color: roomMuted),
                                   ),
                                 if (room.course[i].placeId != null)

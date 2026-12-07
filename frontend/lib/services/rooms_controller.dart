@@ -343,7 +343,7 @@ class RoomsController extends ChangeNotifier {
         }
         return PlanRoom(
           id: id,
-          title: (detail['title'] ?? '새 약속방').toString(),
+          title: (detail['title'] ?? (PlanitApi.languageCode == 'ko' ? '새 약속방' : 'New plan room')).toString(),
           subtitle: (sharedIdentity['subtitle'] ?? '').toString(),
           subtitleEn: (sharedIdentity['subtitle_en'] ?? '').toString(),
           keywords: identityTags('keywords'),
@@ -382,7 +382,7 @@ class RoomsController extends ChangeNotifier {
         }
         return PlanRoom(
           id: id,
-          title: (item['title'] ?? '새 약속방').toString(),
+          title: (item['title'] ?? (PlanitApi.languageCode == 'ko' ? '새 약속방' : 'New plan room')).toString(),
           inviteCode: (item['invite_code'] ?? '').toString(),
           region: '지역 미정',
           members: const [],

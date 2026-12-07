@@ -174,7 +174,7 @@ class RoomDetailScreen extends StatelessWidget {
           (room.end?.isAfter(DateTime.now()) == false);
       final korean = Localizations.localeOf(context).languageCode == 'ko';
       final issue = controller.recommendationIssue(roomId);
-      final awaitingNames = room.members.where((member) => !member.submitted).map((member) => member.name).join(', ');
+      final awaitingNames = room.members.where((member) => !member.submitted).map((member) => displayMemberName(context, member)).join(', ');
       final ownMembers = room.members.where((member) => member.isSelf);
       final me = ownMembers.isEmpty ? null : ownMembers.first;
       return RoomPageScaffold(
@@ -502,13 +502,13 @@ class RoomDetailScreen extends StatelessWidget {
       ProfileAvatar(bytes: member.photoBytes, radius: 18),
       const SizedBox(width: 10),
       if (member.isOwner) ...[
-        const Text('👑', semanticsLabel: 'Host'),
+        Text('👑', semanticsLabel: Localizations.localeOf(context).languageCode == 'ko' ? '방장' : 'Host'),
         const SizedBox(width: 6),
       ],
       Expanded(
         child: Text(
           controller.online
-              ? '${member.name} (${member.isOwner
+              ? '${displayMemberName(context, member)} (${member.isOwner
                   ? (Localizations.localeOf(context).languageCode == 'ko' ? '방장' : 'Host')
                   : (Localizations.localeOf(context).languageCode == 'ko' ? '팀원' : 'Member')})'
               : switch ((member.isSelf, member.displayNumber)) {
