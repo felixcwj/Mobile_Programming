@@ -72,6 +72,29 @@ Future<void> openCreation(WidgetTester tester) async {
 }
 
 void main() {
+  test('a cached host cannot write after the server names a different host', () async {
+    final writes = <String>[];
+    final api = _RoomApi((request) async {
+      if (request.method == 'POST' && request.url.path == '/rooms') {
+        return response({'room_id': 'r1', 'invite_code': 'PLAN123', 'schedule_version': 1}, 201);
+      }
+      if (request.method == 'GET' && request.url.path == '/rooms/r1') {
+        return response({'room_id': 'r1', 'owner_uid': 'other',
+          'member_uids': ['other', 'test-owner']});
+      }
+      writes.add(request.method);
+      return response({});
+    });
+    final rooms = RoomsController(rooms: [], api: api);
+    addTearDown(rooms.dispose);
+    await rooms.createRemote(title: roomName, capacity: 8, date: roomDate);
+    expect(rooms.canConfirm('r1'), isTrue);
+    await expectLater(rooms.setDateRemote('r1', roomDate, expectedVersion: 1),
+        throwsA(isA<PlanitApiException>().having((e) => e.statusCode, 'status', 403)));
+    expect(rooms.canConfirm('r1'), isFalse);
+    expect(writes, isEmpty);
+  });
+
   testWidgets('online submission publishes the room and ignores double taps', (
     tester,
   ) async {

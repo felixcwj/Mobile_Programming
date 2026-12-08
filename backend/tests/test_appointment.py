@@ -266,6 +266,18 @@ def test_unconfirmed_room_schedule_visible_to_all_members(setup_app):
     assert client.get("/rooms/r1/schedule").status_code == 403
 
 
+def test_two_rooms_with_opposite_hosts(setup_app):
+    client, db, who = setup_app
+    db.docs["rooms/r2"] = {"owner_uid": "bob", "member_uids": ["alice", "bob"]}
+    for uid, own, joined in [("alice", "r1", "r2"), ("bob", "r2", "r1")]:
+        who["uid"] = uid
+        body = {"starts_at": "2026-11-15T13:00:00+09:00", "version": 0}
+        previous = client.get(f"/rooms/{joined}/schedule").json()
+        assert client.put(f"/rooms/{joined}/schedule", json=body).status_code == 403
+        assert client.get(f"/rooms/{joined}/schedule").json() == previous
+        assert client.put(f"/rooms/{own}/schedule", json=body).status_code == 200
+
+
 def test_room_schedule_conflict_and_clearing(setup_app):
     client, db, who = setup_app
     assert client.put("/rooms/r1/schedule", json={"starts_at": "2026-11-15T13:00:00+09:00"}).status_code == 200

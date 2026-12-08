@@ -24,7 +24,29 @@ class RoomsController extends ChangeNotifier {
   final Set<String> _remoteRecommending = {};
   bool isSubmittingRecommendation(String id) => _recommending.contains(id);
   bool isRecommending(String id) => _recommending.contains(id) || _remoteRecommending.contains(id);
-  bool canConfirm(String id) => !online || (api?.currentUserId != null && _roomOwners[id] == api?.currentUserId);
+  bool canConfirm(String id) {
+    if (!online) return true;
+    final uid = api!.currentUserId;
+    return !_disposed && !_failedRoomIds.contains(id) &&
+        uid != null && uid.isNotEmpty && _roomOwners[id] == uid;
+  }
+
+  Future<void> verifyScheduleOwner(String id) async {
+    final service = api;
+    if (service == null) return;
+    const denied = PlanitApiException('약속 일정 설정은 방장만 할 수 있습니다.', statusCode: 403);
+    if (!canConfirm(id)) throw denied;
+    final uid = service.currentUserId;
+    final detail = await service.getRoom(id);
+    if (_disposed || uid != service.currentUserId) throw denied;
+    if (detail['room_id'] != id || detail['owner_uid'] != uid ||
+        !(detail['member_uids'] is List && (detail['member_uids'] as List).contains(uid))) {
+      _roomOwners.remove(id);
+      _roomListRevision = null;
+      notifyListeners();
+      throw denied;
+    }
+  }
   bool canGenerate(String id) => canConfirm(id);
   bool isConfirming(String id) => _confirming.contains(id);
   int _refreshGeneration = 0;
@@ -203,8 +225,8 @@ class RoomsController extends ChangeNotifier {
     final list = await service.listRooms();
     final remoteRecommending = list.where((room) => room['recommendation_generating'] == true)
         .map((room) => room['room_id'].toString()).toSet();
-    final revision = '${PlanitApi.languageCode}|' + list.map((room) =>
-        (room['room_id'], room['updated_at'], room['recommendation_generating'])).join('|');
+    final revision = '${service.currentUserId}|${PlanitApi.languageCode}|' + list.map((room) =>
+        (room['room_id'], room['owner_uid'], room['updated_at'], room['recommendation_generating'])).join('|');
     if (_disposed || startGeneration != _refreshGeneration ||
         (onlyIfChanged && revision == _roomListRevision)) return;
     final generation = onlyIfChanged ? ++_refreshGeneration : startGeneration;
@@ -515,6 +537,7 @@ class RoomsController extends ChangeNotifier {
   Future<void> setDateRemote(String id, DateTime? value, {int? expectedVersion}) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
+    await verifyScheduleOwner(id);
     var version = expectedVersion;
     if (version == null) {
       final current = await service.request(
@@ -609,6 +632,7 @@ class RoomsController extends ChangeNotifier {
   Future<void> changeConfirmedDateRemote(String roomId, DateTime date, {int? expectedVersion}) async {
     final service = api;
     if (service == null) throw StateError('API not configured.');
+    await verifyScheduleOwner(roomId);
     var version = expectedVersion;
     if (version == null) {
       final latest = await service.request('GET',

@@ -71,6 +71,7 @@ String displayError(BuildContext context, Object error) {
   if (error is PlanitApiException || error is AccountException) {
     final raw = error is PlanitApiException ? error.message : (error as AccountException).message;
     const translations = {
+      '약속 일정 설정은 방장만 할 수 있습니다.': 'Only the host can change the plan date.',
       '이 방의 추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.': 'An itinerary is already being generated for this room. Please wait.',
       '추천을 생성 중입니다. 잠시 후 다시 시도해 주세요.': 'The recommendation service is busy. Please try again later.',
       '약속 시작 시간이 서버에 저장되지 않았습니다. 방 일정을 먼저 설정해 주세요.': 'The start time has not been saved. Set the room schedule first.',

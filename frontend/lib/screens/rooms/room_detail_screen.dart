@@ -37,6 +37,13 @@ class RoomDetailScreen extends StatelessWidget {
   }
 
   Future<void> _pickSchedule(BuildContext context, PlanRoom room) async {
+    try {
+      await controller.verifyScheduleOwner(room.id);
+    } on PlanitApiException catch (error) {
+      if (context.mounted) showPlanitNotice(context, Text(displayError(context, error)));
+      return;
+    }
+    if (!context.mounted) return;
     final date = await showDatePicker(
       context: context,
       initialDate: room.date ?? DateTime.now(),
