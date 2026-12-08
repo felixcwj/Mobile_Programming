@@ -31,6 +31,21 @@ jobs:
       - name: Static analysis
         working-directory: frontend
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Signup response recovery regression
+        if: github.ref_name == '1129_01'
+        working-directory: frontend
+        run: flutter test test/signup_recovery_test.dart
+      - name: Build Android release APK
+        if: github.ref_name == '1129_01'
+        working-directory: frontend
+        run: flutter build apk --release --dart-define=PLANIT_API_BASE_URL=https://planit-team-backend.vercel.app
+      - name: Upload Android release APK
+        if: github.ref_name == '1129_01'
+        uses: actions/upload-artifact@v4
+        with:
+          name: planit-android-tablet-release
+          path: frontend/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
       - name: Plan Preferences screen regression
         working-directory: frontend
         run: flutter test test/room_conditions_screen_test.dart test/kakao_course_link_test.dart
@@ -53,18 +68,7 @@ jobs:
           name: planit-android-debug
           path: frontend/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
-      - name: Build Android release APK
-        if: github.ref_name == '1129_01'
-        working-directory: frontend
-        run: flutter build apk --release --dart-define=PLANIT_API_BASE_URL=https://planit-team-backend.vercel.app
-      - name: Upload Android release APK
-        if: github.ref_name == '1129_01'
-        uses: actions/upload-artifact@v4
-        with:
-          name: planit-android-tablet-release
-          path: frontend/build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
       - name: Full Flutter regression suite
-        if: github.ref_name == '1129_01'
+        if: ${{ !cancelled() && github.ref_name == '1129_01' }}
         working-directory: frontend
         run: flutter test
