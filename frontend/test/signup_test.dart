@@ -93,6 +93,34 @@ void main() {
     expect(find.byType(SignupScreen, skipOffstage: false), findsNothing);
   });
 
+  for (final language in ['ko', 'en']) {
+    testWidgets('short email suffix is rejected on the first step in $language', (
+      tester,
+    ) async {
+      final accounts = _TestAccounts();
+      final korean = language == 'ko';
+      await tester.pumpWidget(MeetSyncApp(
+        initialLocale: Locale(language),
+        home: SignupScreen(accounts: accounts),
+      ));
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'Planner24');
+      await tester.enterText(fields.at(1), 'a@b.c');
+      await tester.enterText(fields.at(2), 'test-password');
+      await tester.enterText(fields.at(3), 'test-password');
+      await tester.pumpAndSettle();
+      final next = find.widgetWithText(FilledButton, korean ? '다음' : 'Next');
+      await tester.ensureVisible(next);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(find.text(korean
+          ? '올바른 이메일을 입력해 주세요.'
+          : 'Enter a valid email address.'), findsOneWidget);
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(accounts.attempts, 0);
+    });
+  }
+
   for (final size in [
     const Size(320, 568),
     const Size(800, 1280),

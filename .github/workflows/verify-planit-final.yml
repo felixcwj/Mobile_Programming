@@ -35,6 +35,10 @@ jobs:
         if: github.ref_name == '1129_01'
         working-directory: frontend
         run: flutter test test/signup_recovery_test.dart
+      - name: English and Korean email validation
+        if: github.ref_name == '1129_01'
+        working-directory: frontend
+        run: flutter test test/signup_test.dart --plain-name "short email suffix is rejected"
       - name: Build Android release APK
         if: github.ref_name == '1129_01'
         working-directory: frontend

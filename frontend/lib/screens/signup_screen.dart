@@ -96,11 +96,24 @@ class _SignupScreenState extends State<SignupScreen> {
         controller: _email,
         keyboardType: TextInputType.emailAddress,
         autofillHints: const [AutofillHints.email],
-        validator: (value) =>
-            value.trim().length <= 254 &&
-                RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value.trim())
-            ? null
-            : l10n(context).enterAValidEmailAddress,
+        validator: (value) {
+          final email = value.trim();
+          final parts = email.split('@');
+          if (email.length > 254 || parts.length != 2) {
+            return l10n(context).enterAValidEmailAddress;
+          }
+          final [local, domain] = parts;
+          final validLocal = local.isNotEmpty && local.length <= 64 &&
+              !local.startsWith('.') && !local.endsWith('.') &&
+              !local.contains('..') && !RegExp(r'[\s<>,;:"()\[\]\\]').hasMatch(local);
+          final validDomain = RegExp(
+            r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$',
+            caseSensitive: false,
+          ).hasMatch(domain);
+          return validLocal && validDomain
+              ? null
+              : l10n(context).enterAValidEmailAddress;
+        },
       ),
       _SignupField(
         label: l10n(context).password,
