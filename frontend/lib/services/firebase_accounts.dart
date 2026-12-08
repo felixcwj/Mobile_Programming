@@ -14,6 +14,14 @@ class FirebaseAccounts {
   final PlanitApi _api;
   FirebaseAuth get _auth => FirebaseAuth.instance;
 
+  Future<bool> isIdAvailable(String id) async {
+    final response = await _api.request('GET', '/auth/check-id',
+        authenticated: false, query: {'id': id});
+    final available = response['available'];
+    if (available is bool) return available;
+    throw const FormatException('Missing ID availability');
+  }
+
   Future<ProfileRepository> register({
     required String id,
     required String email,

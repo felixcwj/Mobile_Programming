@@ -11,6 +11,9 @@ import 'package:meetsync/services/firebase_accounts.dart';
 import 'package:meetsync/services/profile_repository.dart';
 
 class _TestAccounts extends FirebaseAccounts {
+  @override
+  Future<bool> isIdAvailable(String id) async => id != 'Taken123';
+
   int attempts = 0;
   String? password;
   UserProfile? saved;
@@ -94,6 +97,24 @@ void main() {
   });
 
   for (final language in ['ko', 'en']) {
+    testWidgets('taken ID appears inline before Next in $language', (tester) async {
+      await tester.pumpWidget(MeetSyncApp(
+        initialLocale: Locale(language),
+        home: SignupScreen(accounts: _TestAccounts()),
+      ));
+      final field = find.byType(TextFormField).first;
+      final message = find.text(language == 'ko'
+          ? '이미 사용 중인 아이디입니다.' : 'This ID is already taken.');
+      await tester.enterText(field, 'Taken123');
+      await tester.pump(const Duration(milliseconds: 401));
+      await tester.pump();
+      expect(message, findsOneWidget);
+      await tester.enterText(field, 'Planner24');
+      await tester.pump(const Duration(milliseconds: 401));
+      await tester.pump();
+      expect(message, findsNothing);
+    });
+
     testWidgets('short email suffix is rejected on the first step in $language', (
       tester,
     ) async {

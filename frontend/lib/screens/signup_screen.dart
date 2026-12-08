@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -30,8 +31,53 @@ class _SignupScreenState extends State<SignupScreen> {
   bool _passwordVisible = false;
   bool _confirmVisible = false;
 
+  static final _idFormat = RegExp(r'^[a-zA-Z0-9_]{4,12}$');
+  Timer? _debounce;
+  int _revision = 0;
+  Future<bool>? _pending;
+  bool _taken = false;
+  bool _lookupFailed = false;
+  bool _advancing = false;
+
+  void _idChanged(String value) {
+    _debounce?.cancel();
+    _revision++;
+    _pending = null;
+    setState(() {
+      _taken = false;
+      _lookupFailed = false;
+    });
+    final id = value.trim();
+    if (_idFormat.hasMatch(id)) {
+      _debounce = Timer(const Duration(milliseconds: 400), () => _lookup(id));
+    }
+  }
+
+  Future<bool> _lookup(String id) =>
+      _pending ??= _requestAvailability(id, _revision);
+
+  Future<bool> _requestAvailability(String id, int revision) async {
+    try {
+      final available = await (widget.accounts ?? FirebaseAccounts()).isIdAvailable(id);
+      if (!mounted || revision != _revision) return false;
+      setState(() {
+        _taken = !available;
+        _lookupFailed = false;
+      });
+      return available;
+    } catch (_) {
+      if (mounted && revision == _revision) {
+        setState(() => _lookupFailed = true);
+      }
+      return false;
+    } finally {
+      if (revision == _revision) _pending = null;
+    }
+  }
+
   @override
   void dispose() {
+    _debounce?.cancel();
     _id.dispose();
     _email.dispose();
     _password.dispose();
@@ -39,10 +85,22 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Future<void> _next() async {
+    if (_advancing) return;
+    if (_lookupFailed) {
+      setState(() => _lookupFailed = false);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
     if (!_formKey.currentState!.validate()) return;
+    _debounce?.cancel();
     FocusScope.of(context).unfocus();
     final accounts = widget.accounts ?? FirebaseAccounts();
     final id = _id.text.trim();
+    setState(() => _advancing = true);
+    final available = await _lookup(id);
+    if (!mounted) return;
+    setState(() => _advancing = false);
+    if (!available || !_formKey.currentState!.validate()) return;
     final email = _email.text.trim();
     final password = _password.text;
     final repository = await Navigator.of(context).push<ProfileRepository>(
@@ -82,10 +140,19 @@ class _SignupScreenState extends State<SignupScreen> {
         maxLength: 12,
         icon: Icons.person_outline_rounded,
         controller: _id,
+        onChanged: _idChanged,
+        fieldError: _taken
+            ? (l10n(context).localeName == 'ko'
+                ? '이미 사용 중인 아이디입니다.' : 'This ID is already taken.')
+            : _lookupFailed
+                ? (l10n(context).localeName == 'ko'
+                    ? '아이디를 확인하지 못했습니다. 다음을 눌러 다시 시도해 주세요.'
+                    : 'Could not check this ID. Tap Next to try again.')
+                : null,
         hint: l10n(context).lettersNumbersOrUnderscores,
         autofillHints: const [AutofillHints.newUsername],
         validator: (value) =>
-            RegExp(r'^[a-zA-Z0-9_]{4,12}$').hasMatch(value.trim())
+            _idFormat.hasMatch(value.trim())
             ? null
             : l10n(context).useLettersNumbersOrUnderscores2,
       ),
@@ -145,7 +212,7 @@ class _SignupScreenState extends State<SignupScreen> {
         },
       ),
       FilledButton(
-        onPressed: _next,
+        onPressed: _advancing ? null : _next,
         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -362,6 +429,8 @@ class _SignupField extends StatelessWidget {
     required this.validator,
     this.controller,
     this.hint,
+    this.onChanged,
+    this.fieldError,
     this.keyboardType,
     this.autofillHints,
     this.obscureText = false,
@@ -375,6 +444,8 @@ class _SignupField extends StatelessWidget {
   final String? Function(String) validator;
   final TextEditingController? controller;
   final String? hint;
+  final ValueChanged<String>? onChanged;
+  final String? fieldError;
   final TextInputType? keyboardType;
   final Iterable<String>? autofillHints;
   final bool obscureText;
@@ -387,6 +458,8 @@ class _SignupField extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 20),
     child: TextFormField(
       controller: controller,
+      onChanged: onChanged,
+      forceErrorText: fieldError,
       inputFormatters: [CodePointLimitFormatter(maxLength)],
       maxLength: maxLength,
       maxLengthEnforcement: MaxLengthEnforcement.enforced,
