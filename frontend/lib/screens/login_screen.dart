@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../l10n/planit_l10n.dart';
 
 import '../services/firebase_accounts.dart';
-import 'profile/planit_server_settings.dart';
 import '../widgets/planit_mascot.dart';
 import 'home_screen.dart';
 import 'profile/profile_widgets.dart';
@@ -163,14 +162,6 @@ class _LoginScreenState extends State<LoginScreen> {
     ),
     child: Scaffold(
       backgroundColor: const Color(0xFFF0F5F9),
-      floatingActionButton: Visibility(
-        visible: !_restoring && !_loggingIn,
-        child: FloatingActionButton.extended(
-          onPressed: () => showPlanitServerSettings(context),
-          icon: const Icon(Icons.settings_ethernet),
-          label: Text(l10n(context).teamServer),
-        ),
-      ),
       body: SafeArea(
         child: Center(
           child: PlanitPageFrame(

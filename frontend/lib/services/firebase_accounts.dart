@@ -34,9 +34,17 @@ class FirebaseAccounts {
         if (photo != null) 'profile_photo': base64Encode(photo),
       });
     } on PlanitApiException catch (error) {
-      throw AccountException(error.message, isServerMessage: error.isServerMessage,
-          signupStage: error.statusCode == null || (error.statusCode ?? 0) >= 500
-              ? SignupStage.request : null);
+      if (error.mayHaveReachedServer) {
+        final recovered = await _recoverSignup(id, email, password);
+        if (recovered != null) return recovered;
+      }
+      throw AccountException(
+        error.message,
+        isServerMessage: error.isServerMessage,
+        signupStage: error.mayHaveReachedServer && !error.isServerMessage
+            ? SignupStage.request
+            : null,
+      );
     }
     try {
       await _auth.signInWithEmailAndPassword(email: email, password: password);
@@ -50,6 +58,25 @@ class FirebaseAccounts {
       throw const AccountException('', signupStage: SignupStage.profile);
     }
     return repository;
+  }
+
+  Future<ProfileRepository?> _recoverSignup(
+    String id,
+    String email,
+    String password,
+  ) async {
+    ProfileRepository? repository;
+    try {
+      repository = await signIn(id, password);
+      final profile = await repository.load();
+      if (profile.email.toLowerCase() == email.toLowerCase()) return repository;
+    } on AccountException {
+      // A signup response can be lost before an account exists.
+    } on PlanitApiException {
+      // A matching profile is required before treating signup as complete.
+    }
+    if (repository != null) await signOut();
+    return null;
   }
 
   Future<ProfileRepository> signIn(String id, String password) async {

@@ -49,6 +49,7 @@ class PlanitServerConfig {
   }
 
   static Future<void> load() async {
+    if (kReleaseMode) return;
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(storageKey);
     if (saved != null && isValid(saved)) _url = saved;

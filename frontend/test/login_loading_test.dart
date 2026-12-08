@@ -125,9 +125,7 @@ void main() {
       final initialFrame = tester.getRect(
         find.byKey(const ValueKey('planit-frame-surface')),
       );
-      final serverButtonPosition = tester.getCenter(
-        find.byType(FloatingActionButton),
-      );
+      expect(find.byType(FloatingActionButton), findsNothing);
       await _submit(tester);
       expect(find.text('계정 정보를 불러오고 있어요…'), findsOneWidget);
       expect(find.byType(PlanitLoading), findsOneWidget);
@@ -143,11 +141,7 @@ void main() {
         anyOf(isNull, TextDecoration.none),
       );
 
-      // Server settings outside the frame are hidden during login.
       expect(find.byType(FloatingActionButton), findsNothing);
-      await tester.tapAt(serverButtonPosition);
-      await tester.pump();
-      expect(find.byType(AlertDialog), findsNothing);
       await tester.tapAt(
         tester.getCenter(find.byKey(const ValueKey('login-submit'))),
       );
